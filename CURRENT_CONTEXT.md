@@ -183,3 +183,4 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
   - 上传契约：BackendCoder 的 `request.file.*` 字段映射改为 `if (request.file)` 包裹，普通 JSON POST 不再 500，集合路由同时兼容 JSON 与 multipart。
   - FULL 阶段视觉树：模型可能输出 `fixed` 模态框，FrontendCoder 门禁拒绝；装配阶段用统一禁用前缀表（`FORBIDDEN_LAYOUT_TAILWIND_PREFIXES`，含 tailwind 与 className）检测，命中则按组件清单确定性重建并在 assumptions 留痕。
   - 验证：相关 Python 164 项（fullstack / architect / v0 / visual codegen / visual document）全通过。
+- 2026-12-01 评测升级：业务 Eval 改为真实两阶段链路（VISUAL_V0 → 冻结 → BACKEND_BINDING → 全栈），完整 4 条再次 **4/4 PASS**（1938.6s、302,796 tokens、**¥1.142610**；multipart 上传真实落盘回读通过）。评测历史落 `docs/eval_history/business_eval.jsonl`（`--no-history` 供冒烟）；`deepseek-flash` / `deepseek-v4-pro` 等网关别名回退 chat 目录价，成本不再为 0；G1 冻结后等待放宽到 180s；新增 `docs/design/23_评测飞轮与用户画像.md`。

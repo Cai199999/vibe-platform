@@ -52,6 +52,7 @@ import fullstack_generation_e2e_test as generation  # noqa: E402
 
 DEFAULT_SUITE = REPO_ROOT / "config" / "eval_suite" / "business_cases.yaml"
 DEFAULT_REPORT = REPO_ROOT / "docs" / "business_eval_report.md"
+DEFAULT_HISTORY = REPO_ROOT / "docs" / "eval_history" / "business_eval.jsonl"
 DEFAULT_PROVIDER = os.environ.get("BUSINESS_EVAL_LLM_PROVIDER", "deepseek")
 SSE_TIMEOUT = float(os.environ.get("BUSINESS_EVAL_SSE_TIMEOUT", "300"))
 MAX_ROUNDS = 8
@@ -274,21 +275,45 @@ def sum_usage(events: list[dict[str, Any]]) -> tuple[int, float]:
     return total_tokens, total_cost
 
 
-def drive_to_contract(
+QUALITY_TIER = os.environ.get("BUSINESS_EVAL_QUALITY_TIER", "L2_STANDARD")
+
+
+def architect_payload(
     case: CaseSpec,
     provider: str,
-) -> tuple[str, dict[str, Any], int, int, float]:
-    """返回 runId、contract、最后 seq、tokens、cost。"""
-    run_id = f"biz_{case.case_id}_{uuid.uuid4().hex[:8]}"
-    payload = {
+    *,
+    run_id: str,
+    project_id: str,
+    output_phase: str,
+    visual_document: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """构造与真实 UI 一致的两阶段 Architect 请求体。
+
+    VISUAL_V0 只产出虚拟树；BACKEND_BINDING 必须携带已冻结的视觉稿。
+    两个阶段使用同一 projectId，保证冻结树、契约与全栈产物属于同一项目。
+    """
+    history: list[dict[str, Any]] = [{"role": "user", "content": case.prompt}]
+    if output_phase == "BACKEND_BINDING":
+        history = [
+            {"role": "user", "content": case.prompt},
+            {"role": "assistant", "content": "已确认并冻结 V0 视觉稿。"},
+            {
+                "role": "user",
+                "content": "请基于已冻结的视觉稿补齐后端接口、数据库与交互绑定。",
+            },
+        ]
+    payload: dict[str, Any] = {
         "runId": run_id,
         "tenantId": "tenant_business_eval",
-        "projectId": f"project_{run_id}",
+        "projectId": project_id,
         "projectName": case.name,
+        "qualityTier": QUALITY_TIER,
+        "projectMode": "NEW_PROJECT",
+        "outputPhase": output_phase,
         # 业务 Eval 从零开始：不能携带任何源码，否则双轨制会按
         # EXISTING_SOURCE 处理并拒绝前端 CodeGen（FULLSTACK_CONTRACT_INVALID）。
         "source": {"files": {}},
-        "uiHistory": [{"role": "user", "content": case.prompt}],
+        "uiHistory": history,
         "options": {
             "llmProvider": provider,
             "confidenceThreshold": 0.8,
@@ -297,6 +322,29 @@ def drive_to_contract(
             "ragTopK": 3,
         },
     }
+    if visual_document is not None:
+        payload["visualDocument"] = visual_document
+    return payload
+
+
+def _run_architect_phase(
+    case: CaseSpec,
+    provider: str,
+    *,
+    run_id: str,
+    project_id: str,
+    output_phase: str,
+    visual_document: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int, int, float]:
+    """执行一个 Architect 阶段，自动回答澄清直到契约就绪。"""
+    payload = architect_payload(
+        case,
+        provider,
+        run_id=run_id,
+        project_id=project_id,
+        output_phase=output_phase,
+        visual_document=visual_document,
+    )
     events, terminal = generation.read_sse(
         f"{generation.ARCHITECT_ROOT}/runs/stream",
         payload,
@@ -309,13 +357,7 @@ def drive_to_contract(
         terminal_type = terminal.get("type")
         if terminal_type == "architect.contract.ready":
             tokens, cost = sum_usage(all_events)
-            return (
-                run_id,
-                terminal["payload"]["contract"],
-                last_seq,
-                tokens,
-                cost,
-            )
+            return terminal["payload"]["contract"], last_seq, tokens, cost
         if terminal_type != "architect.clarification.required":
             raise BusinessEvalError(
                 f"Architect 未生成契约: {terminal_type} -> "
@@ -353,6 +395,50 @@ def drive_to_contract(
     raise BusinessEvalError(f"超过 {MAX_ROUNDS} 轮仍未生成契约")
 
 
+def drive_to_contract(
+    case: CaseSpec,
+    provider: str,
+) -> tuple[str, dict[str, Any], int, int, float, dict[str, Any]]:
+    """按真实 UI 链路走 V0 → 冻结 → BACKEND_BINDING。
+
+    返回最终 runId、BACKEND_BINDING 契约、最后 seq、累计 tokens / cost，
+    以及即将交给全栈 CodeGen 的冻结视觉稿。
+    """
+    suffix = uuid.uuid4().hex[:8]
+    project_id = f"project_biz_{case.case_id}_{suffix}"
+    v0_run_id = f"biz_{case.case_id}_{suffix}_v0"
+    binding_run_id = f"biz_{case.case_id}_{suffix}"
+
+    v0_contract, _, v0_tokens, v0_cost = _run_architect_phase(
+        case,
+        provider,
+        run_id=v0_run_id,
+        project_id=project_id,
+        output_phase="VISUAL_V0",
+    )
+    visual = v0_contract.get("visualDocument") or v0_contract.get("visual_document")
+    if not isinstance(visual, dict) or not visual:
+        raise BusinessEvalError("V0 契约缺少 visualDocument，无法冻结")
+    frozen_visual = freeze_visual_document(visual)
+
+    contract, last_seq, tokens, cost = _run_architect_phase(
+        case,
+        provider,
+        run_id=binding_run_id,
+        project_id=project_id,
+        output_phase="BACKEND_BINDING",
+        visual_document=frozen_visual,
+    )
+    return (
+        binding_run_id,
+        contract,
+        last_seq,
+        v0_tokens + tokens,
+        v0_cost + cost,
+        frozen_visual,
+    )
+
+
 def freeze_visual_document(document: dict[str, Any]) -> dict[str, Any]:
     """冻结契约里的 V0 视觉稿，等价前端 ``freezeVisualDocument``。
 
@@ -362,9 +448,7 @@ def freeze_visual_document(document: dict[str, Any]) -> dict[str, Any]:
     frozen = json.loads(json.dumps(document))
     frozen["status"] = "FROZEN"
     review = dict(frozen.get("review") or {})
-    review["frozenAt"] = (
-        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    )
+    review["frozenAt"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     review.setdefault("questionRounds", 0)
     review.setdefault("answers", [])
     frozen["review"] = review
@@ -375,9 +459,9 @@ def freeze_visual_document(document: dict[str, Any]) -> dict[str, Any]:
     canonical = json.dumps(
         frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
-    metadata["contentHash"] = "sha256:" + hashlib.sha256(
-        canonical.encode("utf-8")
-    ).hexdigest()
+    metadata["contentHash"] = (
+        "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    )
     return frozen
 
 
@@ -646,7 +730,14 @@ def run_case(case: CaseSpec, provider: str, fullstack_enabled: bool) -> CaseResu
     sandbox_id = ""
     work_dir = Path(tempfile.mkdtemp(prefix=f"business-eval-{case.case_id}-"))
     try:
-        run_id, contract, contract_seq, tokens, cost = drive_to_contract(case, provider)
+        (
+            run_id,
+            contract,
+            contract_seq,
+            tokens,
+            cost,
+            frozen_visual,
+        ) = drive_to_contract(case, provider)
         result.tokens = tokens
         result.cost = cost
         result.app_shape = str(
@@ -676,10 +767,13 @@ def run_case(case: CaseSpec, provider: str, fullstack_enabled: bool) -> CaseResu
                 )
             else:
                 confirmed = generation.confirm_contract(run_id, contract, contract_seq)
+                # BACKEND_BINDING 契约应原样带回冻结树；若模型/服务漏写，
+                # 继续使用 V0 阶段冻结的版本，绝不让全栈拿到 DRAFT 树。
                 visual = confirmed.get("visualDocument") or confirmed.get(
                     "visual_document"
                 )
-                frozen_visual = freeze_visual_document(visual) if visual else None
+                if visual:
+                    frozen_visual = freeze_visual_document(visual)
                 _, terminal = generation.start_fullstack(
                     f"fsk_{run_id}",
                     confirmed,
@@ -758,6 +852,7 @@ def write_report(
         f"- 评测集：`{suite}`",
         f"- 模型：`{provider}`",
         f"- 服务：`{generation.BASE_URL}`",
+        "- 链路：VISUAL_V0 → 冻结视觉稿 → BACKEND_BINDING → 全栈 CodeGen",
         f"- 耗时：{elapsed:.1f}s",
         f"- Tokens：{total_tokens}（¥{total_cost:.6f}）",
         "",
@@ -813,10 +908,80 @@ def write_report(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def append_history(
+    path: Path,
+    *,
+    suite: Path,
+    provider: str,
+    results: list[CaseResult],
+    total_tokens: int,
+    total_cost: float,
+    elapsed: float,
+) -> None:
+    """追加一条机器可读的评测历史，供趋势看板与 Git 回溯。
+
+    报告正文仍写 Markdown；这里只保留结构化摘要，避免每次评测都产生
+    大文件 diff，同时让分数变化可以进入版本库。
+    """
+    artifact_results = [result for result in results if result.artifact_checks]
+    record = {
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "suite": str(suite),
+        "provider": provider,
+        "service": generation.BASE_URL,
+        "elapsedSeconds": round(elapsed, 3),
+        "tokens": total_tokens,
+        "cost": round(total_cost, 6),
+        "caseCount": len(results),
+        "passed": sum(1 for result in results if result.passed),
+        "contractPassed": sum(1 for result in results if result.contract_passed),
+        "artifactCases": len(artifact_results),
+        "artifactPassed": sum(
+            1 for result in artifact_results if result.artifact_passed
+        ),
+        "cases": [
+            {
+                "id": result.case_id,
+                "name": result.name,
+                "shape": result.app_shape,
+                "contractPassed": result.contract_passed,
+                "artifactChecked": bool(result.artifact_checks),
+                "artifactPassed": result.artifact_passed,
+                "durationSeconds": round(result.duration_s, 3),
+                "tokens": result.tokens,
+                "failures": [
+                    {
+                        "category": check.category,
+                        "name": check.name,
+                        "detail": check.detail[:500],
+                    }
+                    for check in result.checks
+                    if not check.passed
+                ],
+            }
+            for result in results
+        ],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="业务语义 Eval Suite")
     parser.add_argument("--suite", type=Path, default=DEFAULT_SUITE)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument(
+        "--history",
+        type=Path,
+        default=DEFAULT_HISTORY,
+        help="机器可读评测历史（JSONL，追加写入）",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="本次结果不写入评测历史（冒烟 / 调试用）",
+    )
     parser.add_argument("--filter", default=None, help="按 id / 名称 / tag 过滤")
     parser.add_argument("--llm-provider", default=DEFAULT_PROVIDER)
     parser.add_argument(
@@ -874,6 +1039,17 @@ def main() -> int:
         elapsed=elapsed,
     )
     print(f"报告: {args.report}")
+    if not args.no_history:
+        append_history(
+            args.history,
+            suite=args.suite,
+            provider=args.llm_provider,
+            results=results,
+            total_tokens=total_tokens,
+            total_cost=total_cost,
+            elapsed=elapsed,
+        )
+        print(f"历史: {args.history}")
     return 0 if passed == len(results) else 1
 
 

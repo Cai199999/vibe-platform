@@ -206,6 +206,12 @@ def resolve_pricing(
     for key in sorted(table, key=len, reverse=True):
         if key != "default" and model.startswith(key):
             return table[key]
+    # 网关会把 deepseek-chat 路由到新的别名（如 deepseek-flash /
+    # deepseek-v4-pro），价格目录未必同步更新。未知 DeepSeek 型号
+    # 回退 chat 目录价，避免成本被静默记为 0；真实价格通过
+    # LLM_PRICING 按账单覆盖。
+    if model.startswith("deepseek-") and "deepseek-chat" in table:
+        return dict(table["deepseek-chat"])
     return table.get("default", {"input": 0.0, "cached_input": 0.0, "output": 0.0})
 
 

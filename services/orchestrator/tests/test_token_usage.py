@@ -100,6 +100,15 @@ class ExtractUsageTest(unittest.TestCase):
         )
         self.assertAlmostEqual(usage.cost, 1.0, places=6)
 
+    def test_deepseek_alias_falls_back_to_chat_price(self) -> None:
+        """网关别名（flash / v4-pro）不能把成本静默记为 0。"""
+        for model in ("deepseek-flash", "deepseek-v4-pro"):
+            response = _FakeResponse(
+                usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0}
+            )
+            usage = extract_usage(response, model=model)
+            self.assertAlmostEqual(usage.cost, 2.0, places=6)
+
     def test_collector_accumulates_without_leaking(self) -> None:
         response = _FakeResponse(
             usage_metadata={"input_tokens": 100, "output_tokens": 20}

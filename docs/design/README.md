@@ -10,6 +10,7 @@
 | [06.Agent OS 数据中台与管理中台](06.Agent_OS_Data_Management.md) | v1.0 | Knowledge Service、多租户检索、Admin / Prompt Registry、Feedback 自优化闭环 |
 | [08.Token 成本优化](08.Token_成本优化.md) | v1.0 | 模型分级路由、历史记忆压缩、错误上下文截断、同错终止 |
 | [09.通用 AI 全栈研发平台升级](09.通用AI全栈研发平台升级.md) | v1.0 | 分级提问、10 轮澄清、Web 安全 Skill、AI-Native 产物、全栈 tar.gz 导入 |
+| [23.评测飞轮与用户画像](23_评测飞轮与用户画像.md) | v0.1 | 应用层评测飞轮、模拟用户、企业治理、画像分层 |
 
 ## 阅读顺序
 

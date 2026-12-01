@@ -119,6 +119,24 @@ python scripts/run_eval.py --filter case_001 --verbose
 4. 运行 `./scripts/eval_suite.sh validate`，再运行 `run`；
 5. 如果这是新发现的线上缺陷，先让用例失败，再修代码，最后全绿。
 
+## 真实模型业务 Eval
+
+`business_cases.yaml` 是真实 DeepSeek 的业务语义评测集（纯前端、CRUD、
+上传、状态流转），链路与真实 UI 一致：
+`VISUAL_V0 → 冻结视觉稿 → BACKEND_BINDING → 全栈 CodeGen → 运行验收`。
+
+```bash
+# 全量；报告写 docs/business_eval_report.md，并追加评测历史
+python3 scripts/business_eval.py
+
+# 单条冒烟：报告与历史都写到临时路径，不污染趋势
+python3 scripts/business_eval.py --filter biz_003 \
+  --report /tmp/biz003.md --no-history --verbose
+```
+
+- 机器可读历史：`docs/eval_history/business_eval.jsonl`（追加写入，可入库）
+- 契约、产物与运行验收的失败原因会同时写入 Markdown 与 JSONL。
+
 ## 边界
 
 - 当前引擎验证的是 **路由契约 + Mock 代码生成**，不证明 Docker 沙盒/真实

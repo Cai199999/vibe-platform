@@ -389,7 +389,7 @@ async function runTask(browser, task) {
     await bindingClarification
       .or(bindingContract)
       .first()
-      .waitFor({ state: 'visible', timeout: 90000 })
+      .waitFor({ state: 'visible', timeout: 180000 })
     const bindingContractVisible = await bindingContract
       .isVisible()
       .catch(() => false)
