@@ -27,6 +27,21 @@ VISUAL_SCHEMA_VERSION = "1.0"
 MAX_VISUAL_NODES = 5000
 MAX_VISUAL_DEPTH = 20
 
+# CodeGen 只接受流式布局（flex / grid / block）。绝对定位类无法被
+# Direct Ops 稳定编辑，也会让预览与源码结构分叉，因此契约装配与
+# CodeGen 门禁共用同一份禁用前缀，避免两边判断漂移。
+FORBIDDEN_LAYOUT_TAILWIND_PREFIXES = (
+    "absolute",
+    "fixed",
+    "sticky",
+    "inset-",
+    "top-",
+    "left-",
+    "right-",
+    "bottom-",
+    "translate-",
+)
+
 VisualNodeType = Literal[
     "page",
     "section",
@@ -315,9 +330,7 @@ class VisualDocument(CamelModel):
             if not self.active_page_id:
                 self.active_page_id = self.pages[0].page_id
             elif self.active_page_id not in page_ids:
-                raise ValueError(
-                    f"activePageId {self.active_page_id} 不在 pages 中"
-                )
+                raise ValueError(f"activePageId {self.active_page_id} 不在 pages 中")
         elif self.root is not None:
             page_roots.append(self.root)
 
@@ -410,6 +423,35 @@ def _iter_nodes(node: VisualNode | None):
         current = stack.pop()
         yield current
         stack.extend(reversed(current.children))
+
+
+def find_forbidden_layout_tailwind(document: VisualDocument) -> list[str]:
+    """返回违反流式布局约束的 ``节点 id:类名`` 列表。
+
+    与 CodeGen 门禁使用同一份禁用前缀：模型手写的视觉树若含
+    ``fixed`` / ``absolute`` 等类，契约装配阶段应确定性重建，
+    而不是等到 FrontendCoder 才失败。
+    """
+    findings: list[str] = []
+    seen: set[str] = set()
+    for node in _iter_nodes(document.root):
+        candidates: list[str] = []
+        class_name = str(getattr(node.style, "class_name", "") or "")
+        if class_name:
+            candidates.extend(class_name.split())
+        for raw in node.style.tailwind:
+            candidates.extend(str(raw).split())
+        for token in candidates:
+            probe = token[1:] if token.startswith("-") else token
+            if any(
+                probe == prefix or probe.startswith(prefix)
+                for prefix in FORBIDDEN_LAYOUT_TAILWIND_PREFIXES
+            ):
+                marker = f"{node.id}:{token}"
+                if marker not in seen:
+                    seen.add(marker)
+                    findings.append(marker)
+    return findings
 
 
 def compute_content_hash(document: VisualDocument) -> str:

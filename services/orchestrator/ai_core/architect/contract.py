@@ -34,6 +34,7 @@ from ai_core.domain.relations import (
 )
 from ai_core.domain.visual_document import (
     VisualDocument,
+    find_forbidden_layout_tailwind,
     validate_visual_document,
 )
 
@@ -716,6 +717,7 @@ def assemble_contract(
 
     frontend_routes = list(draft.frontend_routes)
     components = list(draft.components)
+    rebuilt_for_codegen = False
     if backend_binding:
         # 后端绑定阶段以用户冻结的虚拟树为准，绝不重新生成或覆盖。
         # 模型重写契约时容易漏掉部分页面 / 组件（Iter6 曾从 4 路由掉到 1），
@@ -728,6 +730,20 @@ def assemble_contract(
             components = _components_from_visual(visual_payload, components)
     else:
         visual_payload = dict(draft.visual_document or {})
+        if visual_payload and not existing_source:
+            # 模型手写的视觉树可能含 fixed / absolute 等绝对定位类，
+            # FrontendCoder 的流式布局门禁会直接拒绝。这里在契约装配
+            # 阶段就用同一份前缀表判定并确定性重建，避免用户确认后才
+            # 在 CodeGen 阶段失败。
+            try:
+                candidate = VisualDocument.model_validate(visual_payload)
+            except Exception:  # noqa: BLE001 - 非法树交给后续校验报告
+                candidate = None
+            if candidate is not None:
+                forbidden = find_forbidden_layout_tailwind(candidate)
+                if forbidden:
+                    visual_payload = {}
+                    rebuilt_for_codegen = True
     if (
         not existing_source
         and not backend_binding
@@ -753,6 +769,12 @@ def assemble_contract(
         )
         else None
     )
+    assumptions = list(draft.assumptions)
+    if rebuilt_for_codegen:
+        assumptions.append(
+            "视觉树含绝对定位样式（fixed / absolute 等），已按组件清单"
+            "确定性重建以通过 CodeGen 流式布局门禁。"
+        )
 
     return ArchitectContract(
         contract_id=contract_id,
@@ -781,7 +803,7 @@ def assemble_contract(
         frontend_data_model=draft.frontend_data_model,
         script_spec=draft.script_spec,
         implementation_path=draft.implementation_path,
-        assumptions=draft.assumptions,
+        assumptions=assumptions,
         include_ai_capability=draft.include_ai_capability,
         skeleton_mode=draft.skeleton_mode,
         citations=citations,

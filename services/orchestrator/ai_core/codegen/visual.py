@@ -35,6 +35,7 @@ from ai_core.codegen.visual_gate import (
 )
 from ai_core.domain.visual_document import (
     CONTAINER_NODE_TYPES,
+    FORBIDDEN_LAYOUT_TAILWIND_PREFIXES,
     VisualDocument,
     VisualNode,
     compute_content_hash,
@@ -134,17 +135,7 @@ TAILWIND_RADII = {
     "rounded-full": "999px",
 }
 
-FORBIDDEN_TAILWIND_PREFIXES = (
-    "absolute",
-    "fixed",
-    "sticky",
-    "inset-",
-    "top-",
-    "left-",
-    "right-",
-    "bottom-",
-    "translate-",
-)
+FORBIDDEN_TAILWIND_PREFIXES = FORBIDDEN_LAYOUT_TAILWIND_PREFIXES
 
 TAG_MAP = {
     "page": "main",

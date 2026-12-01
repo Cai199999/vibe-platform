@@ -174,3 +174,12 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - Playwright UI 真实断言（修复后）：**5/5 PASS**——TODO / Blog / CRM / Inventory / Expense 均完成“打开页面 → 填写 → 提交 → 成功提示 → 回列表刷新后数据仍在”。修复项：DataList 监听提交成功事件自动 refetch；CodeGen 生成 `QuickCreate`（+ 新增弹窗，字段来自 DDL，与 DataList 同集合根）；表单提交真实 FormData；登录路径按 `/login` 优先匹配（修复 Blog 登录被注册到 `/posts`）；UI runner 支持弹窗表单与 60s 导航超时。
 - 正式回归前 447s 异常：节点耗时 DBACoder 8.6→43.8s、Backend 2.0→13.2s、Frontend 2.4→11.0s、Build 57.8→78.9s、SandboxRestart 6.7→14.2s；就绪探针仅 +~7s，属模型/宿主负载波动，不是冷启动。
 - 验证：Python **958**、前端 **105** + build、BFF **50**；源码 27 文件 / 324KB 跨设备回灌实测；正式 5 任务回归 **5/5、P50 204.1s / P95 214.8s、成本 0.754138 CNY**。
+
+## 2026-12-01 · 业务 Eval 适配双轨制
+- 重建环境后首轮真实 Eval 为 0/4：DeepSeek 余额 402 + Redis 超时叠加，且默认 SSE 300s 被逐条打满；API 恢复后单条 biz_001 169s PASS。
+- Harness 修复：Architect 请求不带源码（避免被判 EXISTING_SOURCE → 全栈 422）；全栈前自动冻结契约内 V0 视觉稿（FROZEN + contentHash）；路由断言忽略 `/api/v1` 版本段。biz_002 全链路 PASS（290s，契约 11/11、产物 3/3）。
+- 完整 4 条套件未跑完（停在第 3 条）；`docs/business_eval_report.md` 仍为旧 0/4 报告待重跑覆盖。
+- 2026-12-01 重跑完整套件 **4/4 PASS**（契约 4/4、产物 3/3，1243.7s，128,418 tokens），报告已覆盖；修复两处 CodeGen 缺陷：
+  - 上传契约：BackendCoder 的 `request.file.*` 字段映射改为 `if (request.file)` 包裹，普通 JSON POST 不再 500，集合路由同时兼容 JSON 与 multipart。
+  - FULL 阶段视觉树：模型可能输出 `fixed` 模态框，FrontendCoder 门禁拒绝；装配阶段用统一禁用前缀表（`FORBIDDEN_LAYOUT_TAILWIND_PREFIXES`，含 tailwind 与 className）检测，命中则按组件清单确定性重建并在 assumptions 留痕。
+  - 验证：相关 Python 164 项（fullstack / architect / v0 / visual codegen / visual document）全通过。

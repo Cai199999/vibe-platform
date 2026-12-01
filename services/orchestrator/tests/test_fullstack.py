@@ -1009,6 +1009,10 @@ CREATE TABLE stock_movements (
         self.assertIn(
             "app.post(COLLECTION_PATH, upload.single('file'), createHandler)", code
         )
+        self.assertIn(
+            '  if (request.file) {\n    body["file_name"] = request.file.originalname',
+            code,
+        )
         self.assertIn('body["file_name"] = request.file.originalname', code)
         self.assertIn('body["file_path"] = `/uploads/${request.file.filename}`', code)
         self.assertIn('body["file_size"] = request.file.size', code)

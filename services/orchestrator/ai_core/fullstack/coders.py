@@ -2061,8 +2061,15 @@ def build_upload_support(
         )
     if file_size:
         patch_lines.append(f"  body[{json.dumps(file_size)}] = request.file.size")
+    # 上传能力按契约启用，但集合路由同时服务普通 JSON POST（表单无文件、
+    # 或外部脚本先探接口）。request.file 只在上传请求里存在，必须显式
+    # 判空，否则 JSON POST 会在读取 filename 时抛 TypeError 变成 500。
     body_patch = (
-        "  // 把 multer 解析出的文件元数据映射到契约字段。\n" + "\n".join(patch_lines)
+        "  // 把 multer 解析出的文件元数据映射到契约字段。\n"
+        "  // 无文件上传时保持普通 JSON POST 可用。\n"
+        "  if (request.file) {\n"
+        + "\n".join(f"    {line.strip()}" for line in patch_lines)
+        + "\n  }\n"
         if patch_lines
         else ""
     )

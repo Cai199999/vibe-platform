@@ -23,7 +23,7 @@ from ai_core.architect.confidence import (
     APP_SHAPE_PROMPT,
     apply_confidence_guard,
 )
-from ai_core.architect.contract import validate_draft
+from ai_core.architect.contract import assemble_contract, validate_draft
 from ai_core.architect.graph import ArchitectGraphRunner
 from ai_core.architect.llm import (
     ArchitectContext,
@@ -38,7 +38,7 @@ from ai_core.architect.skeleton import (
     should_use_skeleton,
 )
 from ai_core.architect.slots import infer_app_shape, infer_slots
-from ai_core.domain.visual_document import VisualDocument, VisualNode
+from ai_core.domain.visual_document import VisualDocument, VisualNode, VisualStyle
 from ai_core.architect import service as architect_service_module
 from ai_core.architect.service import (
     ActiveArchitectRun,
@@ -1064,6 +1064,100 @@ class ContractTierValidationTest(unittest.TestCase):
             ),
             validation.issues,
         )
+
+    def _full_stack_draft_with_visual(self, tailwind: list[str]) -> ContractDraft:
+        visual = VisualDocument(
+            docId="vdoc_rebuild",
+            projectId="project_rebuild",
+            root=VisualNode(
+                id="nd_page0001",
+                type="page",
+                name="页面",
+                children=[
+                    VisualNode(
+                        id="nd_modal0001",
+                        type="modal",
+                        name="客户表单",
+                        style=VisualStyle(tailwind=tailwind),
+                    )
+                ],
+            ),
+        )
+        return ContractDraft(
+            contract_markdown="# 客户管理",
+            tech_stack={"backend": "node_express", "database": "mysql"},
+            api_routes=[
+                ArchitectApiRoute(
+                    method="GET",
+                    path="/api/v1/customers",
+                    response="客户列表",
+                    description="查询客户",
+                )
+            ],
+            database_ddl=(
+                "CREATE TABLE customers (\n"
+                "  id BIGINT PRIMARY KEY AUTO_INCREMENT,\n"
+                "  name VARCHAR(64)\n"
+                ");"
+            ),
+            frontend_routes=[{"path": "/", "name": "首页"}],
+            page_layout=[
+                {"region": "header", "title": "客户管理"},
+                {"region": "main", "title": "客户列表"},
+            ],
+            components=[
+                {
+                    "name": "CustomerList",
+                    "role": "列表展示",
+                    "page": "/",
+                    "region": "main",
+                    "description": "客户列表",
+                }
+            ],
+            visual_document=visual.model_dump(mode="json", by_alias=True),
+            assumptions=["初始假设"],
+        )
+
+    def _assemble_full_contract(self, draft: ContractDraft) -> Any:
+        return assemble_contract(
+            contract_id="ctr_rebuild",
+            run_id="run_rebuild",
+            shape="full_stack_system",
+            confidence_score=0.9,
+            threshold=0.8,
+            source_hash="",
+            draft=draft,
+            citations=[],
+            project_mode="NEW_PROJECT",
+            output_phase="FULL",
+        )
+
+    def test_full_phase_rebuilds_visual_with_absolute_positioning(self) -> None:
+        """模型视觉树含 fixed/absolute 时，装配阶段必须确定性重建。"""
+        draft = self._full_stack_draft_with_visual(["fixed", "inset-0", "bg-black"])
+        contract = self._assemble_full_contract(draft)
+        assert contract.visual_document is not None
+        blob = json.dumps(
+            contract.visual_document.model_dump(mode="json", by_alias=True),
+            ensure_ascii=False,
+        )
+        self.assertNotIn('"fixed"', blob)
+        self.assertNotIn("inset-0", blob)
+        self.assertTrue(
+            any("绝对定位" in item for item in contract.assumptions),
+            contract.assumptions,
+        )
+
+    def test_full_phase_keeps_codegen_compatible_visual(self) -> None:
+        """不含绝对定位的模型视觉树应原样保留，避免过度重建。"""
+        draft = self._full_stack_draft_with_visual(["flex", "items-center"])
+        contract = self._assemble_full_contract(draft)
+        assert contract.visual_document is not None
+        names = [
+            node.name for node in contract.visual_document.root.children if node.name
+        ]
+        self.assertIn("客户表单", names)
+        self.assertEqual(contract.assumptions, ["初始假设"])
 
     def test_lightweight_rejects_api_and_ddl(self) -> None:
         llm = MockArchitectLLM()
