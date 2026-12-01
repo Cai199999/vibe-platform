@@ -281,6 +281,9 @@ def confirm_contract(
 def start_fullstack(
     run_id: str,
     contract: dict[str, Any],
+    *,
+    visual_document: dict[str, Any] | None = None,
+    timeout: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     payload = {
         "runId": run_id,
@@ -291,7 +294,14 @@ def start_fullstack(
         "source": {"files": {"src/App.jsx": SOURCE_APP}},
         "options": {"verifyBuild": True, "restartSandbox": True},
     }
-    return read_sse(FULLSTACK_PATH, payload, timeout=STREAM_TIMEOUT)
+    if visual_document is not None:
+        # 前端离线优先链路会回传画布已冻结的 VisualDocument。
+        payload["visualDocument"] = visual_document
+    return read_sse(
+        FULLSTACK_PATH,
+        payload,
+        timeout=timeout if timeout is not None else STREAM_TIMEOUT,
+    )
 
 
 def http_get_json(url: str, *, timeout: float = 20) -> tuple[int, Any]:

@@ -27,8 +27,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -51,7 +53,6 @@ import fullstack_generation_e2e_test as generation  # noqa: E402
 DEFAULT_SUITE = REPO_ROOT / "config" / "eval_suite" / "business_cases.yaml"
 DEFAULT_REPORT = REPO_ROOT / "docs" / "business_eval_report.md"
 DEFAULT_PROVIDER = os.environ.get("BUSINESS_EVAL_LLM_PROVIDER", "deepseek")
-STARTER_APP = "export default function App() { return null }\n"
 SSE_TIMEOUT = float(os.environ.get("BUSINESS_EVAL_SSE_TIMEOUT", "300"))
 MAX_ROUNDS = 8
 
@@ -284,7 +285,9 @@ def drive_to_contract(
         "tenantId": "tenant_business_eval",
         "projectId": f"project_{run_id}",
         "projectName": case.name,
-        "source": {"files": {"src/App.jsx": STARTER_APP}},
+        # 业务 Eval 从零开始：不能携带任何源码，否则双轨制会按
+        # EXISTING_SOURCE 处理并拒绝前端 CodeGen（FULLSTACK_CONTRACT_INVALID）。
+        "source": {"files": {}},
         "uiHistory": [{"role": "user", "content": case.prompt}],
         "options": {
             "llmProvider": provider,
@@ -350,6 +353,34 @@ def drive_to_contract(
     raise BusinessEvalError(f"超过 {MAX_ROUNDS} 轮仍未生成契约")
 
 
+def freeze_visual_document(document: dict[str, Any]) -> dict[str, Any]:
+    """冻结契约里的 V0 视觉稿，等价前端 ``freezeVisualDocument``。
+
+    业务 Eval 不经过画布；用户“接受当前视觉稿”等价于原样冻结。全栈
+    CodeGen 只接受 ``FROZEN`` 且带 contentHash 的 VisualDocument。
+    """
+    frozen = json.loads(json.dumps(document))
+    frozen["status"] = "FROZEN"
+    review = dict(frozen.get("review") or {})
+    review["frozenAt"] = (
+        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+    review.setdefault("questionRounds", 0)
+    review.setdefault("answers", [])
+    frozen["review"] = review
+    frozen["revision"] = int(frozen.get("revision") or 0) + 1
+    metadata = dict(frozen.get("metadata") or {})
+    metadata.pop("contentHash", None)
+    frozen["metadata"] = metadata
+    canonical = json.dumps(
+        frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    metadata["contentHash"] = "sha256:" + hashlib.sha256(
+        canonical.encode("utf-8")
+    ).hexdigest()
+    return frozen
+
+
 # ------------------------------------------------------------
 # 断言
 # ------------------------------------------------------------
@@ -381,6 +412,22 @@ def table_matches(actual: str, expected: str) -> bool:
     )
 
 
+def versionless_route(path: str) -> str:
+    """比较路由时忽略 API 版本段（``/api/v1/x`` 与 ``/api/x`` 等价）。
+
+    用例断言的是业务实体与 CRUD 语义，模型选择是否输出版本前缀不属于
+    “是否理解业务”的差异。
+    """
+    segments = [segment for segment in path.split("/") if segment]
+    if (
+        len(segments) >= 3
+        and segments[0] == "api"
+        and re.fullmatch(r"v\d+", segments[1], re.IGNORECASE)
+    ):
+        segments = [segments[0], *segments[2:]]
+    return "/" + "/".join(segments)
+
+
 def actual_routes(contract: dict[str, Any]) -> dict[str, set[str]]:
     routes: dict[str, set[str]] = {}
     for route in contract.get("apiRoutes") or contract.get("api_routes") or []:
@@ -389,7 +436,8 @@ def actual_routes(contract: dict[str, Any]) -> dict[str, set[str]]:
         method = str(route.get("method") or "").upper()
         path = str(route.get("path") or "")
         if method and path:
-            routes.setdefault(acceptance.normalize_route(path), set()).add(method)
+            key = versionless_route(acceptance.normalize_route(path))
+            routes.setdefault(key, set()).add(method)
     return routes
 
 
@@ -398,7 +446,8 @@ def route_present(expectation: RouteExpectation, routes: dict[str, set[str]]) ->
     # REST 更新语义允许 PUT / PATCH 二选一，不把框架习惯当成业务错误。
     if expectation.method in {"PUT", "PATCH"}:
         methods = {"PUT", "PATCH"}
-    return bool(methods & routes.get(expectation.normalized, set()))
+    key = versionless_route(expectation.normalized)
+    return bool(methods & routes.get(key, set()))
 
 
 def contract_checks(case: CaseSpec, contract: dict[str, Any]) -> list[Check]:
@@ -419,7 +468,7 @@ def contract_checks(case: CaseSpec, contract: dict[str, Any]) -> list[Check]:
                 Check(
                     f"路由 {expectation.method} {expectation.path}",
                     route_present(expectation, routes),
-                    "契约 apiRoutes 中未找到",
+                    f"契约 apiRoutes 中未找到（实际 {sorted(routes)}）",
                 )
             )
     else:
@@ -627,7 +676,16 @@ def run_case(case: CaseSpec, provider: str, fullstack_enabled: bool) -> CaseResu
                 )
             else:
                 confirmed = generation.confirm_contract(run_id, contract, contract_seq)
-                _, terminal = generation.start_fullstack(f"fsk_{run_id}", confirmed)
+                visual = confirmed.get("visualDocument") or confirmed.get(
+                    "visual_document"
+                )
+                frozen_visual = freeze_visual_document(visual) if visual else None
+                _, terminal = generation.start_fullstack(
+                    f"fsk_{run_id}",
+                    confirmed,
+                    visual_document=frozen_visual,
+                    timeout=SSE_TIMEOUT,
+                )
                 if terminal.get("type") != "fullstack.completed":
                     raise BusinessEvalError(
                         f"全栈生成失败: {terminal.get('type')} -> "
