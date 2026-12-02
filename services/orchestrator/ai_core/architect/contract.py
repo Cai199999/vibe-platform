@@ -473,7 +473,7 @@ def draft_from_dict(payload: dict) -> ContractDraft:
     )
 
 
-_VISUAL_COMPONENT_TYPES = {"form", "list", "component"}
+_VISUAL_COMPONENT_TYPES = {"form", "list", "table", "component"}
 _GENERIC_VISUAL_NAMES = {
     "提交",
     "确定",

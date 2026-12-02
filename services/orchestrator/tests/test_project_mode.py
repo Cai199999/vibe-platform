@@ -434,6 +434,42 @@ class VisualV0Tests(unittest.TestCase):
             ["设施表单", "工单列表", "工单状态按钮"],
         )
 
+    def test_backend_binding_restores_table_components_from_visual(self) -> None:
+        """表格节点属于业务组件，最终契约不能把它们当作丢失。"""
+        visual = build_visual_document_from_contract(
+            title="巡检平台",
+            page_layout=[{"region": "main", "title": "主内容区"}],
+            components=[
+                {"name": "设施表单", "role": "form", "description": "新增设施"},
+                {"name": "设施列表", "role": "table", "description": "设施列表"},
+            ],
+            frontend_routes=[{"path": "/", "name": "总览", "description": "首页"}],
+        )
+        draft = replace(
+            _existing_draft(),
+            visual_document={},
+            frontend_routes=[{"path": "/", "name": "总览", "description": "首页"}],
+            components=[
+                {"name": "设施表单", "role": "form", "description": "新增设施"}
+            ],
+        )
+        contract = assemble_contract(
+            contract_id="contract_bind_table",
+            run_id="arc_bind_table",
+            shape="full_stack_system",
+            confidence_score=0.9,
+            threshold=0.85,
+            source_hash="sha256:bind_table",
+            draft=draft,
+            citations=[],
+            output_phase="BACKEND_BINDING",
+            frozen_visual_document=visual,
+        )
+        self.assertEqual(
+            {item["name"] for item in contract.components},
+            {"设施表单", "设施列表"},
+        )
+
     def test_solution_choice_is_written_into_contract_markdown(self) -> None:
         """用户选中的复用方案必须进入契约正文，供契约侧审计。"""
         contract = assemble_contract(
