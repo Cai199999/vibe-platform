@@ -31,6 +31,8 @@ class VisualExtension:
     imports: tuple[str, ...] = ()
     dependencies: dict[str, str] = field(default_factory=dict)
     render: str = ""
+    # 扩展自带组件文件：{src/Foo.jsx: 源码}，只有扩展被使用时才写入工程。
+    files: tuple[tuple[str, str], ...] = ()
     source: str = ""
 
     def matches(self, node: Any) -> bool:
@@ -85,6 +87,18 @@ def _from_dict(item: Any, *, source: str) -> VisualExtension | None:
         return None
     match = item.get("match") or {}
     dependencies = item.get("dependencies") or {}
+    files_payload = item.get("files") or {}
+    files: list[tuple[str, str]] = []
+    if isinstance(files_payload, dict):
+        for path, content in files_payload.items():
+            clean_path = str(path or "").strip()
+            source_code = str(content or "")
+            if (
+                clean_path.startswith("src/")
+                and clean_path.endswith((".js", ".jsx"))
+                and source_code.strip()
+            ):
+                files.append((clean_path, source_code))
     return VisualExtension(
         id=extension_id,
         types=_string_tuple(match.get("types")),
@@ -97,6 +111,7 @@ def _from_dict(item: Any, *, source: str) -> VisualExtension | None:
         if isinstance(dependencies, dict)
         else {},
         render=render,
+        files=tuple(files),
         source=source,
     )
 
@@ -149,9 +164,20 @@ def extension_imports(extensions: Iterable[VisualExtension]) -> tuple[str, ...]:
     return tuple(imports)
 
 
+def extension_files(
+    extensions: Iterable[VisualExtension],
+) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for extension in extensions:
+        for path, content in extension.files:
+            files[path] = content
+    return files
+
+
 __all__ = [
     "VisualExtension",
     "extension_dependencies",
+    "extension_files",
     "extension_imports",
     "find_extension",
     "load_visual_extensions",

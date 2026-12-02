@@ -610,35 +610,7 @@ const MODEL_BY_TABLE = Object.fromEntries(
 // 前端表单统一使用 name 输入框；真正落库字段由 DDL 决定。
 const DISPLAY_KEY = 'username'
 const PAYLOAD_KEY = 'username'
-const SEED_ROWS = [
-  {
-    "id": 1,
-    "username": "users_username_1",
-    "password_hash": "users_password_hash_1",
-    "role": "users_role_1",
-    "is_active": "users_is_active_1",
-    "created_at": "2026-11-09T10:01:00.000Z",
-    "updated_at": "2026-11-09T10:01:00.000Z"
-  },
-  {
-    "id": 2,
-    "username": "users_username_2",
-    "password_hash": "users_password_hash_2",
-    "role": "users_role_2",
-    "is_active": "users_is_active_2",
-    "created_at": "2026-11-09T10:02:00.000Z",
-    "updated_at": "2026-11-09T10:02:00.000Z"
-  },
-  {
-    "id": 3,
-    "username": "users_username_3",
-    "password_hash": "users_password_hash_3",
-    "role": "users_role_3",
-    "is_active": "users_is_active_3",
-    "created_at": "2026-11-09T10:03:00.000Z",
-    "updated_at": "2026-11-09T10:03:00.000Z"
-  }
-]
+const SEED_ROWS = []
 
 // DATABASE_URL 是生产部署的唯一开关：存在时使用真实 ORM，缺失时走 SQLite。
 const DATABASE_URL = (process.env.DATABASE_URL || '').trim()

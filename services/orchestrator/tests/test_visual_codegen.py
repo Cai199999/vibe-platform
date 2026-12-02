@@ -26,6 +26,7 @@ from ai_core.domain.visual_document import (
     VisualStyle,
     freeze_visual_document,
 )
+from ai_core.codegen.visual_extensions import load_visual_extensions
 from ai_core.fullstack.graph import FullstackGraphRunner
 from ai_core.fullstack.service import (
     FullstackContractInvalidError,
@@ -264,6 +265,39 @@ class VisualCodegenCompileTests(unittest.TestCase):
         self.assertIn("new FormData()", panel)
         self.assertIn("type=\"file\"", panel)
         self.assertIn("method: 'POST'", panel)
+
+    def test_map_extension_ships_marker_component(self) -> None:
+        """视觉扩展可自带组件文件，并在地图组件中渲染真实数据点。"""
+        root = _node(
+            "nd_map_page",
+            "page",
+            name="地图总览",
+            children=[
+                _node("nd_map", "component", name="MapCanvas", props={}),
+            ],
+        )
+        document = freeze_visual_document(
+            VisualDocument(
+                docId="vdoc_map_extension",
+                projectId="proj_map_extension",
+                title="地图总览",
+                root=root,
+            )
+        )
+        result = compile_visual_document(
+            document,
+            visual_extensions=load_visual_extensions(),
+            extra_dependencies={
+                "react-leaflet": "^4.2.1",
+                "leaflet": "^1.9.4",
+            },
+        )
+        self.assertIn("src/MapMarkers.jsx", result.files)
+        self.assertIn("<MapMarkers", result.files["src/App.jsx"])
+        self.assertIn("leaflet/dist/leaflet.css", result.files["src/App.jsx"])
+        self.assertIn("<Marker", result.files["src/MapMarkers.jsx"])
+        self.assertIn("divIcon", result.files["src/MapMarkers.jsx"])
+        self.assertIn("fetch(endpoint)", result.files["src/MapMarkers.jsx"])
 
     def test_multiple_pages_compile_to_page_switcher(self) -> None:
         first = _node(

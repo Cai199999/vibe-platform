@@ -790,10 +790,16 @@ def eval_production_readiness(root: Path, config: dict[str, Any]) -> dict[str, A
         points=3,
     )
     app_source = read_text(source / "src" / "App.jsx")
+    # 地图扩展可能把 Marker 放在独立组件文件里，检查整个 src/*.jsx。
+    map_source = app_source + "\n" + "\n".join(
+        read_text(path)
+        for path in sorted((source / "src").glob("*.jsx"))
+        if path.name != "App.jsx"
+    )
     map_data = (
-        "<Marker" in app_source
-        or "facilities.map" in app_source
-        or "markers.map" in app_source
+        "<Marker" in map_source
+        or "facilities.map" in map_source
+        or "markers.map" in map_source
     )
     add_check(
         checks,

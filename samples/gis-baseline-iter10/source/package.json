@@ -17,7 +17,8 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "vue": "3.5.13",
-    "react-leaflet": "^4.2.1"
+    "react-leaflet": "^4.2.1",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "@babel/core": "7.26.0",

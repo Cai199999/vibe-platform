@@ -1571,6 +1571,32 @@ CREATE TABLE inspection_routes (
     VITE = "export default { server: { } }\n"
     PACKAGE = '{"dependencies": {}}'
 
+    def test_auth_table_is_not_seeded_with_placeholder_users(self) -> None:
+        """示例用户会带假 password_hash，必须留空让 admin 懒创建。"""
+        contract = _contract(
+            databaseDdl=self.DDL,
+            appShape="full_stack_system",
+            apiRoutes=[
+                ArchitectApiRoute(
+                    method="POST",
+                    path="/api/v1/users/register",
+                    description="注册用户",
+                ),
+                ArchitectApiRoute(
+                    method="POST",
+                    path="/api/v1/users/login",
+                    description="登录签发 JWT",
+                ),
+                ArchitectApiRoute(
+                    method="GET",
+                    path="/api/v1/users/me",
+                    description="获取当前用户",
+                ),
+            ],
+        )
+        bundle = generate_dba_bundle(contract)
+        self.assertIn("const SEED_ROWS = []", bundle.files["server/db.js"])
+
     def _contract(self) -> ArchitectContract:
         return _contract(
             apiRoutes=[

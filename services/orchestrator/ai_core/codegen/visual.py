@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping
 
 from ai_core.codegen.visual_extensions import (
     VisualExtension,
+    extension_files,
     extension_imports,
     find_extension,
 )
@@ -2187,6 +2188,9 @@ class _ReactCompiler:
             files["src/QuickCreate.jsx"] = _render_quick_create_jsx()
         if self.has_upload:
             files["src/UploadPanel.jsx"] = _render_upload_panel_jsx()
+        # 领域扩展可自带组件文件（如数据图层），只在扩展被使用时写入。
+        for path, content in extension_files(self.used_extensions).items():
+            files[path] = content
         return VisualCompileResult(
             files=files,
             node_ids=node_ids,

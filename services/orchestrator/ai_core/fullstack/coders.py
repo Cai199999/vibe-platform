@@ -1532,6 +1532,14 @@ def generate_dba_bundle(contract: ArchitectContract) -> GeneratedBundle:
         "-- `node server/migrate.mjs` 显式执行，禁止 Sequelize sync() 自动建表。\n\n"
     )
     db_code = SEQUELIZE_DB_TEMPLATE
+    seed_rows = _seed_rows(columns, table, entity)
+    # 鉴权表不能灌入示例用户（假 password_hash 会让 admin 无法登录）。
+    if (
+        auth["enabled"]
+        and auth["table"] is not None
+        and table.lower() == auth["table"].name.lower()
+    ):
+        seed_rows = []
     db_replacements = {
         "__TABLE__": table,
         "__ENTITY__": entity,
@@ -1559,7 +1567,7 @@ def generate_dba_bundle(contract: ArchitectContract) -> GeneratedBundle:
         "__DISPLAY_KEY__": display_key,
         "__PAYLOAD_KEY__": payload_key,
         "__SEED_ROWS_JSON__": json.dumps(
-            _seed_rows(columns, table, entity),
+            seed_rows,
             ensure_ascii=False,
             indent=2,
         ),

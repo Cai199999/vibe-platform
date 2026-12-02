@@ -848,6 +848,7 @@ class FullstackService:
             visual_document = apply_contract_interactions(
                 visual_document,
                 contract.component_interactions,
+                api_routes=contract.api_routes,
             )
             extensions = load_visual_extensions()
             stack = resolve_stack_dependencies(contract_stack_text(contract))
