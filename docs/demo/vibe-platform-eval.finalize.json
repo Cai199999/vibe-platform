@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "explainer",
   "quality": "showcase",
-  "startedAt": "2026-12-02T05:27:10.880Z",
+  "startedAt": "2026-12-02T05:52:59.411Z",
   "specification": {
     "path": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-    "sha256": "d1afd5d823204826909993ee626d5e66f0872040c76372d3c3776a11db984a2d",
-    "bytes": 5649
+    "sha256": "f33afe51b70a413b19e11234362778a360b9347aa592020930ccf33542055250",
+    "bytes": 5804
   },
   "artifact": {
     "path": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
-    "sha256": "972446a91ea5019fd108b114012660f5a79fb6d90317ea38325d924d8a541623",
-    "bytes": 577803
+    "sha256": "e50e17e2493f65841195991f872f43fcb7db56c7a12366fa3c67da27a2559a23",
+    "bytes": 578268
   },
   "stages": {
     "browser-check": {
@@ -42,8 +42,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "d1afd5d823204826909993ee626d5e66f0872040c76372d3c3776a11db984a2d",
-          "bytes": 5649
+          "sha256": "f33afe51b70a413b19e11234362778a360b9347aa592020930ccf33542055250",
+          "bytes": 5804
         },
         "validation": {
           "checksPassed": 4,
@@ -58,7 +58,7 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1657,
+      "durationMs": 1077,
       "command": [
         "/usr/bin/node",
         "/home/admin1/.agents/skills/archify/bin/archify.mjs",
@@ -72,14 +72,14 @@
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "5f335c54-bbd6-4d76-8960-be27294f4cba",
+        "receiptId": "586dc5e2-ca90-428d-8bb9-7ea7cf0bbab8",
         "ok": true,
         "command": "deliver",
         "type": "explainer",
         "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
         "output": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
         "explainer": {
-          "preparedSha256": "0276cd3840ea79f92d4fd9eb09c0f4c1baefe5e994118f9aab575c98d828e428",
+          "preparedSha256": "8729dd67c71ac1838dc9bdc8c2ee9f9cb4be3d3f32c7119a38cb87365c06c154",
           "dependencies": [
             {
               "kind": "diagram-spec",
@@ -91,12 +91,12 @@
           ]
         },
         "specification": {
-          "sha256": "d1afd5d823204826909993ee626d5e66f0872040c76372d3c3776a11db984a2d",
-          "bytes": 5649
+          "sha256": "f33afe51b70a413b19e11234362778a360b9347aa592020930ccf33542055250",
+          "bytes": 5804
         },
         "artifact": {
-          "sha256": "972446a91ea5019fd108b114012660f5a79fb6d90317ea38325d924d8a541623",
-          "bytes": 577803
+          "sha256": "e50e17e2493f65841195991f872f43fcb7db56c7a12366fa3c67da27a2559a23",
+          "bytes": 578268
         },
         "validation": {
           "checksPassed": 4,
@@ -122,7 +122,7 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 709,
+      "durationMs": 531,
       "command": [
         "/usr/bin/node",
         "/home/admin1/.agents/skills/archify/bin/archify.mjs",
@@ -135,8 +135,8 @@
         "file": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
         "family": "explainer",
         "artifact": {
-          "sha256": "972446a91ea5019fd108b114012660f5a79fb6d90317ea38325d924d8a541623",
-          "bytes": 577803
+          "sha256": "e50e17e2493f65841195991f872f43fcb7db56c7a12366fa3c67da27a2559a23",
+          "bytes": 578268
         },
         "checks": [
           {
@@ -180,7 +180,7 @@
               "id": "flywheel-loop",
               "receipt": {
                 "ok": true,
-                "file": "/tmp/archify-explainer-check-OTF8SK/child.html",
+                "file": "/tmp/archify-explainer-check-MmG30p/child.html",
                 "artifact": {
                   "sha256": "e48a76c4194637d8f68d2f9709b8b1f18f18615dbc2d9e3a7e208de425a17646",
                   "bytes": 835399
@@ -307,7 +307,7 @@
         },
         "diagnostics": [],
         "provenance": "current",
-        "deliveryReceiptId": "5f335c54-bbd6-4d76-8960-be27294f4cba"
+        "deliveryReceiptId": "586dc5e2-ca90-428d-8bb9-7ea7cf0bbab8"
       }
     }
   },
@@ -321,8 +321,8 @@
     "summaryReceipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize-summary.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-02T05:27:13.447Z",
-  "durationMs": 2566,
+  "finishedAt": "2026-12-02T05:53:01.235Z",
+  "durationMs": 1823,
   "update": {
     "status": "unavailable",
     "installedVersion": null,

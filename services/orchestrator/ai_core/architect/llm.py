@@ -1627,8 +1627,9 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         return answer
 
     def _invoke(self, task: str, system: str, human: str) -> str:
-        if self.prompt_appendix:
-            system = f"{system}\n\n{self.prompt_appendix}"
+        appendix = getattr(self, "prompt_appendix", "")
+        if appendix:
+            system = f"{system}\n\n{appendix}"
         try:
             return self._client.generate(task, system, human)
         except ModelClientError as exc:
@@ -1642,8 +1643,9 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         json_schema: dict[str, Any] | None = None,
     ) -> str:
         """调用强制 JSON 输出的模型；端口默认实现会退化为 generate。"""
-        if self.prompt_appendix:
-            system = f"{system}\n\n{self.prompt_appendix}"
+        appendix = getattr(self, "prompt_appendix", "")
+        if appendix:
+            system = f"{system}\n\n{appendix}"
         try:
             return self._client.generate_json(
                 task,
