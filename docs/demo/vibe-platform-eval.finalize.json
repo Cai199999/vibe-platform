@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "explainer",
   "quality": "showcase",
-  "startedAt": "2026-12-02T06:33:08.366Z",
+  "startedAt": "2026-12-02T06:33:18.408Z",
   "specification": {
     "path": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-    "sha256": "34cf3ebfe79b80934a94e6327d3fe3f0ca8c119d6b89da2cbe6c1dc4695f867e",
+    "sha256": "c9030af8fb5e32fc8d0921fb53f6ae92a011783c4b652511fc7c4e570329af7c",
     "bytes": 5867
   },
   "artifact": {
     "path": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
-    "sha256": "b38ef704e0c47a4afceaaac2c5c6a7d7da7e5536383d25caf210324abfa49636",
-    "bytes": 579789
+    "sha256": "dac03a810e88b164382289b0d2511681f4bd3a905df6f418d43332345d45d2f9",
+    "bytes": 578457
   },
   "stages": {
     "browser-check": {
@@ -42,7 +42,7 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "34cf3ebfe79b80934a94e6327d3fe3f0ca8c119d6b89da2cbe6c1dc4695f867e",
+          "sha256": "c9030af8fb5e32fc8d0921fb53f6ae92a011783c4b652511fc7c4e570329af7c",
           "bytes": 5867
         },
         "validation": {
@@ -58,7 +58,7 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1297,
+      "durationMs": 1186,
       "command": [
         "/usr/bin/node",
         "/home/admin1/.agents/skills/archify/bin/archify.mjs",
@@ -72,14 +72,14 @@
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "380a3c81-9a59-4f73-af65-5e1f0da383c1",
+        "receiptId": "93706de5-b858-4e2b-b8de-7d77db3efded",
         "ok": true,
         "command": "deliver",
         "type": "explainer",
         "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
         "output": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
         "explainer": {
-          "preparedSha256": "70d70475399f6281314a14012b7f79a42fffdba3a3784881e67daa796da9ed58",
+          "preparedSha256": "fce34e67220dd93c12c34e6129e51969e3dff139ed9090d5bfd62a6e67135731",
           "dependencies": [
             {
               "kind": "diagram-spec",
@@ -91,12 +91,12 @@
           ]
         },
         "specification": {
-          "sha256": "34cf3ebfe79b80934a94e6327d3fe3f0ca8c119d6b89da2cbe6c1dc4695f867e",
+          "sha256": "c9030af8fb5e32fc8d0921fb53f6ae92a011783c4b652511fc7c4e570329af7c",
           "bytes": 5867
         },
         "artifact": {
-          "sha256": "b38ef704e0c47a4afceaaac2c5c6a7d7da7e5536383d25caf210324abfa49636",
-          "bytes": 579789
+          "sha256": "dac03a810e88b164382289b0d2511681f4bd3a905df6f418d43332345d45d2f9",
+          "bytes": 578457
         },
         "validation": {
           "checksPassed": 4,
@@ -106,29 +106,6 @@
           "errors": 0,
           "warnings": 0
         },
-        "diagnostics": [
-          {
-            "code": "explainer/writing-sentence-length",
-            "severity": "warning",
-            "message": "Sentence has 52 reading units, above the configured zh limit of 50.",
-            "subject": {
-              "line": 37,
-              "component": "prose",
-              "panelId": "artifacts",
-              "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md"
-            },
-            "evidence": {
-              "rule": "sentence-length",
-              "reason": "Sentence has 52 reading units, above the configured zh limit of 50.",
-              "example": "先查缓存。未命中时再查数据库。 / Check the cache first. Query the database on a miss.",
-              "units": 52,
-              "limit": 50
-            },
-            "supportedFixes": [
-              "Split at a logical action or condition boundary while preserving qualifications and causal links."
-            ]
-          }
-        ],
         "update": {
           "status": "unavailable",
           "installedVersion": null,
@@ -140,13 +117,12 @@
           "noticeText": null,
           "reason": "disabled"
         }
-      },
-      "stderr": "archify: Sentence has 52 reading units, above the configured zh limit of 50."
+      }
     },
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 590,
+      "durationMs": 641,
       "command": [
         "/usr/bin/node",
         "/home/admin1/.agents/skills/archify/bin/archify.mjs",
@@ -159,8 +135,8 @@
         "file": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
         "family": "explainer",
         "artifact": {
-          "sha256": "b38ef704e0c47a4afceaaac2c5c6a7d7da7e5536383d25caf210324abfa49636",
-          "bytes": 579789
+          "sha256": "dac03a810e88b164382289b0d2511681f4bd3a905df6f418d43332345d45d2f9",
+          "bytes": 578457
         },
         "checks": [
           {
@@ -204,7 +180,7 @@
               "id": "flywheel-loop",
               "receipt": {
                 "ok": true,
-                "file": "/tmp/archify-explainer-check-TrlAsJ/child.html",
+                "file": "/tmp/archify-explainer-check-tjeaUW/child.html",
                 "artifact": {
                   "sha256": "e48a76c4194637d8f68d2f9709b8b1f18f18615dbc2d9e3a7e208de425a17646",
                   "bytes": 835399
@@ -331,7 +307,7 @@
         },
         "diagnostics": [],
         "provenance": "current",
-        "deliveryReceiptId": "380a3c81-9a59-4f73-af65-5e1f0da383c1"
+        "deliveryReceiptId": "93706de5-b858-4e2b-b8de-7d77db3efded"
       }
     }
   },
@@ -339,45 +315,22 @@
     "requested": false,
     "ran": false
   },
-  "diagnostics": [
-    {
-      "code": "explainer/writing-sentence-length",
-      "severity": "warning",
-      "message": "Sentence has 52 reading units, above the configured zh limit of 50.",
-      "subject": {
-        "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-        "line": 37,
-        "component": "prose",
-        "panelId": "artifacts"
-      },
-      "evidence": {
-        "reason": "Sentence has 52 reading units, above the configured zh limit of 50.",
-        "example": "先查缓存。未命中时再查数据库。 / Check the cache first. Query the database on a miss.",
-        "rule": "sentence-length",
-        "units": 52,
-        "limit": 50
-      },
-      "supportedFixes": [
-        "Split at a logical action or condition boundary while preserving qualifications and causal links."
-      ]
-    }
-  ],
+  "diagnostics": [],
   "evidence": {
     "receipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize.json",
     "summaryReceipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize-summary.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-02T06:33:10.452Z",
-  "durationMs": 2085,
+  "finishedAt": "2026-12-02T06:33:20.428Z",
+  "durationMs": 2019,
   "update": {
-    "status": "unavailable",
-    "installedVersion": null,
-    "availableVersion": null,
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
     "releaseNotes": null,
-    "checkedAt": null,
-    "source": null,
+    "checkedAt": "2026-11-21T01:50:04.739Z",
+    "source": "cache",
     "noticeRequired": false,
-    "noticeText": null,
-    "reason": "timeout"
+    "noticeText": null
   }
 }
