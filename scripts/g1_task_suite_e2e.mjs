@@ -256,14 +256,28 @@ async function driveV0(page, panel, task) {
   throw new Error('V0 阶段超过 12 轮仍未产出虚拟画布')
 }
 
-async function ensureArchitectPanel(page, panel) {
+async function reopenProject(page, projectName) {
+  if (!projectName) return
+  const switcher = page.locator('.project-switcher-button')
+  if (!(await switcher.count().catch(() => 0))) return
+  await switcher.click().catch(() => {})
+  const item = page
+    .locator('.project-menu-item')
+    .filter({ hasText: projectName })
+    .first()
+  if (await item.count().catch(() => 0)) {
+    await item.click().catch(() => {})
+  }
+}
+
+async function ensureArchitectPanel(page, panel, projectName = '') {
   if (await panel.isVisible().catch(() => false)) return true
   try {
     await panel.waitFor({ state: 'visible', timeout: 60000 })
     return true
   } catch {
-    // 确认视觉后页面偶尔回到项目首页；顶部“下一步：构建全栈方案”
-    // 可以重新打开架构师面板，避免把 UI 过渡竞态误判成生成失败。
+    // 确认视觉后页面偶尔回到项目首页；先重新打开本项目，再尝试顶部入口。
+    await reopenProject(page, projectName)
     const next = page
       .getByRole('button', { name: /下一步.*构建全栈方案/ })
       .first()
@@ -368,6 +382,12 @@ async function runTask(browser, task) {
       .getByRole('button', { name: '从零开始' })
       .click()
     await page.locator('.workspace-tab').nth(1).waitFor({ timeout: 30000 })
+    record.projectName =
+      (await page
+        .locator('.workspace-tab')
+        .nth(1)
+        .getAttribute('aria-label')
+        .catch(() => '')) || ''
     const active = page.locator('.tab-window.is-active')
     await active.locator('.model-picker select').selectOption(PROVIDER)
     await active.locator('.canvas-start-button').click()
@@ -410,7 +430,7 @@ async function runTask(browser, task) {
     await page.waitForURL(/\/workspace/, { timeout: 60000 })
 
     log(task.id, 'backend binding')
-    if (!(await ensureArchitectPanel(page, panel))) {
+    if (!(await ensureArchitectPanel(page, panel, record.projectName))) {
       throw new Error('架构师面板未重新打开（项目页可能回到演示项目）')
     }
     await page.waitForTimeout(800)
