@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "d47d3c57-ba2d-448f-bba1-d699b48ce43f",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
+  "output": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
+  "specification": {
+    "sha256": "798f8d8d79bd6123b2a785491fd0c2ce785d2abfeea71bc06ea86e424079a7c0",
+    "bytes": 5408
+  },
+  "artifact": {
+    "sha256": "faf56196671c07f6f85c94d35b9aeadad71be8af4920a2e9c72b0dbb4cd1f3c5",
+    "bytes": 577069
+  },
+  "explainer": {
+    "preparedSha256": "4c6c8c0067f90e0c7694544aed7168252cf014ac5273479b0f88f5842b37ba9e",
+    "dependencies": [
+      {
+        "kind": "diagram-spec",
+        "id": "flywheel-loop",
+        "inline": true,
+        "sha256": "20eb75c4fa6f9dfec7e67f2259fe1d1b7da85e4eda05a282841d636de3207373",
+        "bytes": 1547
+      }
+    ]
+  }
+}
