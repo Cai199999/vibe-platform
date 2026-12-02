@@ -1418,6 +1418,102 @@ export default function QuickCreate({ endpoint, fields = [] }) {
 """
 
 
+def _render_upload_panel_jsx() -> str:
+    """通用上传组件：路径参数 + 文件选择 + FormData POST。"""
+    return """import { useState } from 'react'
+
+export default function UploadPanel({ endpoint, params = [], label = '上传文件' }) {
+  const [values, setValues] = useState({})
+  const [file, setFile] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  if (!endpoint) return null
+
+  const updateParam = (name, value) => {
+    setValues((previous) => ({ ...previous, [name]: value }))
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (busy) return
+    const form = event.currentTarget
+    if (!file) {
+      setMessage('请选择文件')
+      return
+    }
+    let url = endpoint
+    for (const name of params) {
+      const value = String(values[name] || '').trim()
+      if (!value) {
+        setMessage(`请填写 ${name}`)
+        return
+      }
+      url = url
+        .replace(`{${name}}`, encodeURIComponent(value))
+        .replace(`:${name}`, encodeURIComponent(value))
+    }
+    const payload = new FormData()
+    payload.append('file', file)
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(url, { method: 'POST', body: payload })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      window.dispatchEvent(
+        new CustomEvent('vibe-action-success', { detail: { endpoint: url } }),
+      )
+      setMessage('上传成功')
+      setFile(null)
+      form.reset()
+    } catch (cause) {
+      setMessage(`上传失败：${cause}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      data-upload-panel
+      data-endpoint={endpoint}
+      onSubmit={submit}
+      style={{
+        display: 'grid',
+        gap: 8,
+        margin: '12px 0',
+        padding: 12,
+        border: '1px dashed #94a3b8',
+        borderRadius: 8,
+      }}
+    >
+      <strong style={{ fontSize: 13 }}>{label}</strong>
+      {params.map((name) => (
+        <input
+          key={name}
+          value={values[name] || ''}
+          onChange={(event) => updateParam(name, event.target.value)}
+          placeholder={name}
+          style={{ padding: '6px 8px', border: '1px solid #cbd5e1', borderRadius: 6 }}
+        />
+      ))}
+      <input
+        type="file"
+        onChange={(event) => setFile(event.target.files?.[0] || null)}
+        style={{ fontSize: 13 }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button type="submit" disabled={busy}>
+          {busy ? '上传中…' : '上传'}
+        </button>
+        {message && <span style={{ fontSize: 12, color: '#475569' }}>{message}</span>}
+      </div>
+    </form>
+  )
+}
+"""
+
+
 def _render_data_list_jsx() -> str:
     """通用集合列表组件：从契约 interaction 的端点拉取并渲染表格。"""
     return """import { useEffect, useState } from 'react'
@@ -1542,6 +1638,30 @@ def _is_collection_get(action: dict[str, Any] | None) -> bool:
     return endpoint.startswith("/api") and "{" not in endpoint and ":" not in endpoint
 
 
+_UPLOAD_MARKERS = (
+    "上传",
+    "upload",
+    "附件",
+    "影像",
+    "image",
+    "attachment",
+    "multipart",
+)
+
+
+def _is_upload_action(
+    action: dict[str, Any] | None, node_name: str = ""
+) -> bool:
+    """上传动作必须是 POST，且节点名或端点带上传语义。"""
+    if not action:
+        return False
+    if str(action.get("method") or "").upper() != "POST":
+        return False
+    endpoint = str(action.get("endpoint") or "")
+    text = f"{node_name} {endpoint}".casefold()
+    return any(marker in text for marker in _UPLOAD_MARKERS)
+
+
 class _ReactCompiler:
     def __init__(
         self,
@@ -1566,6 +1686,28 @@ class _ReactCompiler:
             and ":" not in str(endpoint)
         )
         self.actions = _interaction_index(document) if include_interactions else {}
+        # 上传交互：CodeGen 生成真实文件选择 + FormData POST，而不是
+        # 让通用 action runner 用 JSON 空 body 冒充上传。
+        self.page_upload_endpoints: dict[str, tuple[dict[str, Any], ...]] = {}
+        for page_id, _path, _title, root in _document_pages(document):
+            seen: dict[str, dict[str, Any]] = {}
+            for node in _iter_nodes(root):
+                action = self.actions.get(node.id)
+                if not _is_upload_action(action, node.name):
+                    continue
+                endpoint = str((action or {}).get("endpoint") or "")
+                if endpoint in seen:
+                    continue
+                params = tuple(
+                    dict.fromkeys(re.findall(r"[\{:](\w+)[\}]?", endpoint))
+                )
+                seen[endpoint] = {
+                    "endpoint": endpoint,
+                    "params": list(params),
+                    "label": node.name or "上传文件",
+                }
+            self.page_upload_endpoints[page_id] = tuple(seen.values())
+        self.has_upload = any(self.page_upload_endpoints.values())
         self.visual_extensions = tuple(visual_extensions or ())
         self.used_extensions = tuple(
             extension
@@ -1869,6 +2011,8 @@ class _ReactCompiler:
             lines.append("import DataList from './DataList.jsx'")
         if self.has_quick_create:
             lines.append("import QuickCreate from './QuickCreate.jsx'")
+        if self.has_upload:
+            lines.append("import UploadPanel from './UploadPanel.jsx'")
         lines.append("")
         lines.extend(_render_action_runtime(list(self.actions.values())))
 
@@ -1888,7 +2032,8 @@ class _ReactCompiler:
                     ]
                 )
                 endpoints = self.page_collection_endpoints.get(_page_id, ())
-                if endpoints:
+                uploads = self.page_upload_endpoints.get(_page_id, ())
+                if endpoints or uploads:
                     lines.append("    <>")
                     lines.extend(self._render_node(root, 6))
                     for endpoint in endpoints[:2]:
@@ -1904,6 +2049,16 @@ class _ReactCompiler:
                             + " fields={"
                             + json.dumps(fields, ensure_ascii=False)
                             + "} />"
+                        )
+                    for upload in uploads[:2]:
+                        lines.append(
+                            "      <UploadPanel endpoint="
+                            + _js_string(upload["endpoint"])
+                            + " params={"
+                            + json.dumps(upload["params"], ensure_ascii=False)
+                            + "} label="
+                            + _js_string(upload["label"])
+                            + " />"
                         )
                     lines.append("    </>")
                 else:
@@ -1965,7 +2120,10 @@ class _ReactCompiler:
             endpoints = (
                 self.page_collection_endpoints.get(pages[0][0], ()) if pages else ()
             )
-            if endpoints:
+            uploads = (
+                self.page_upload_endpoints.get(pages[0][0], ()) if pages else ()
+            )
+            if endpoints or uploads:
                 lines.append("    <>")
                 if root is not None:
                     lines.extend(self._render_node(root, 6))
@@ -1980,6 +2138,16 @@ class _ReactCompiler:
                         + " fields={"
                         + json.dumps(fields, ensure_ascii=False)
                         + "} />"
+                    )
+                for upload in uploads[:2]:
+                    lines.append(
+                        "      <UploadPanel endpoint="
+                        + _js_string(upload["endpoint"])
+                        + " params={"
+                        + json.dumps(upload["params"], ensure_ascii=False)
+                        + "} label="
+                        + _js_string(upload["label"])
+                        + " />"
                     )
                 lines.append("    </>")
             elif root is not None:
@@ -2017,6 +2185,8 @@ class _ReactCompiler:
             files["src/DataList.jsx"] = _render_data_list_jsx()
         if self.has_quick_create:
             files["src/QuickCreate.jsx"] = _render_quick_create_jsx()
+        if self.has_upload:
+            files["src/UploadPanel.jsx"] = _render_upload_panel_jsx()
         return VisualCompileResult(
             files=files,
             node_ids=node_ids,

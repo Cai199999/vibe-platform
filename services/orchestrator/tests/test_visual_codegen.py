@@ -210,6 +210,61 @@ class VisualCodegenCompileTests(unittest.TestCase):
         self.assertIn("@babel/core", result.files["package.json"])
         self.assertIn("@vue/compiler-sfc", result.files["package.json"])
 
+    def test_upload_interaction_compiles_real_formdata_panel(self) -> None:
+        """上传交互必须生成文件选择 + FormData，而不是空 JSON 请求。"""
+        root = _node(
+            "nd_upload_page",
+            "page",
+            name="影像上传",
+            children=[
+                _node(
+                    "nd_upload_btn",
+                    "button",
+                    name="影像上传",
+                    props={"text": "上传影像"},
+                )
+            ],
+        )
+        document = VisualDocument(
+            docId="vdoc_upload",
+            projectId="proj_upload",
+            title="影像上传",
+            root=root,
+            bindings=[
+                VisualBinding(
+                    id="bind_upload",
+                    nodeId="nd_upload_btn",
+                    kind="api",
+                    entity="facility_images",
+                    endpointHint="/api/v1/facilities/{facility_id}/facility-images",
+                    method="POST",
+                    status="CONFIRMED",
+                )
+            ],
+            interactions=[
+                VisualInteraction(
+                    id="int_upload",
+                    nodeId="nd_upload_btn",
+                    event="change",
+                    action="call_api",
+                    bindingId="bind_upload",
+                    status="CONFIRMED",
+                )
+            ],
+        )
+        result = compile_visual_document(
+            freeze_visual_document(document), include_interactions=True
+        )
+        self.assertIn("src/UploadPanel.jsx", result.files)
+        app_source = result.files["src/App.jsx"]
+        self.assertIn("import UploadPanel from './UploadPanel.jsx'", app_source)
+        self.assertIn("<UploadPanel endpoint=", app_source)
+        self.assertIn("facility_id", app_source)
+        panel = result.files["src/UploadPanel.jsx"]
+        self.assertIn("new FormData()", panel)
+        self.assertIn("type=\"file\"", panel)
+        self.assertIn("method: 'POST'", panel)
+
     def test_multiple_pages_compile_to_page_switcher(self) -> None:
         first = _node(
             "nd_home001",
