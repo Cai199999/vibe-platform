@@ -184,3 +184,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
   - FULL 阶段视觉树：模型可能输出 `fixed` 模态框，FrontendCoder 门禁拒绝；装配阶段用统一禁用前缀表（`FORBIDDEN_LAYOUT_TAILWIND_PREFIXES`，含 tailwind 与 className）检测，命中则按组件清单确定性重建并在 assumptions 留痕。
   - 验证：相关 Python 164 项（fullstack / architect / v0 / visual codegen / visual document）全通过。
 - 2026-12-01 评测升级：业务 Eval 改为真实两阶段链路（VISUAL_V0 → 冻结 → BACKEND_BINDING → 全栈），完整 4 条再次 **4/4 PASS**（1938.6s、302,796 tokens、**¥1.142610**；multipart 上传真实落盘回读通过）。评测历史落 `docs/eval_history/business_eval.jsonl`（`--no-history` 供冒烟）；`deepseek-flash` / `deepseek-v4-pro` 等网关别名回退 chat 目录价，成本不再为 0；G1 冻结后等待放宽到 180s；新增 `docs/design/23_评测飞轮与用户画像.md`。
+
+## 2026-12-02 · 基线样本修复 + 飞轮落地
+- platform_eval 基线从已丢失的 `samples/gis-baseline-iter6` 切到 **iter9**（config 与脚本默认值）；在 `samples/gis-baseline-iter9/source` 安装依赖 + `vite build`，生成 `dist/` 与 `public/vibe-source-map.json`，本地 dev server 冒烟 PASS（`reports/gis/smoke-20261202-084053.json`）。平台自评 **97.0 A**，delivery / traceability 均 100。
+- 飞轮 M4.1 + M4.3 落地：`ai_core/flywheel/`（反馈脱敏与租户隔离、数据集版本、五项闸门、候选状态机、审计台账）、API `/api/v1/internal/flywheel/*`；模拟用户 4 persona 确定性生成 + 可选 `llm_generator`。新增 20 项测试通过。
+- 边界：飞轮未接 BFF / Admin 看板，canary 百分比仅登记、无真实流量切分；`.git` 损坏引用仍未清理（需用户授权）。

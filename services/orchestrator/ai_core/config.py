@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     collaboration_fastpath_ttl_seconds: float = 3600.0
     collaboration_fastpath_max_steps: int = 100
     collaboration_fastpath_edges_path: str = "config/collaboration/fastpath_edges.yaml"
+    # 应用层评测飞轮：反馈 / 数据集 / 候选台账落盘目录（容器内 data/ 已挂载）。
+    flywheel_enabled: bool = True
+    flywheel_data_dir: str = "data/flywheel"
+    # canary 初始流量百分比；候选必须人工审批后才能进入灰度。
+    flywheel_canary_percent: int = 10
     # 多服务生成原型的产物根目录（容器内 /tmp，接口直接回传摘要）。
     generated_apps_root: str = "/tmp/vibe-generated-apps"
 

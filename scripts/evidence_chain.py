@@ -7,11 +7,11 @@ critical 缺口时返回退出码 1。
 
 用法：
     python3 scripts/evidence_chain.py \
-      --baseline samples/gis-baseline-iter6
+      --baseline samples/gis-baseline-iter9
 
     # 写入指定目录，并在有 critical 缺口时失败
     python3 scripts/evidence_chain.py \
-      --baseline samples/gis-baseline-iter6 --strict
+      --baseline samples/gis-baseline-iter9 --strict
 """
 
 from __future__ import annotations

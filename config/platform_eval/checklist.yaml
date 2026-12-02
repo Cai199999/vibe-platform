@@ -24,7 +24,7 @@ weights:
   observability: 5
 
 artifact:
-  baseline_dir: samples/gis-baseline-iter6
+  baseline_dir: samples/gis-baseline-iter9
   contract: contract.json
   metadata: metadata.json
   visual: v0-visual-frozen.json
