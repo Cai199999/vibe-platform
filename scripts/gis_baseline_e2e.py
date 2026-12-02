@@ -19,8 +19,8 @@
     GIS_ARCHITECT_TIMEOUT=900
     GIS_FULLSTACK_TIMEOUT=1200
 
-用法：
-    python3 scripts/gis_baseline_e2e.py
+用法（宿主机执行必须带 PYTHONPATH，否则无法冻结 V0）：
+    PYTHONPATH=services/orchestrator python3 scripts/gis_baseline_e2e.py
 """
 
 from __future__ import annotations
@@ -618,6 +618,15 @@ def main() -> int:
     frozen_hash = str(
         (visual_document.get("metadata") or {}).get("contentHash") or ""
     )
+    if (
+        str(visual_document.get("status") or "").upper() != "FROZEN"
+        or not frozen_hash
+    ):
+        log(
+            "FAIL: V0 冻结失败，拒绝把 DRAFT 交给 CodeGen；"
+            "请用 PYTHONPATH=services/orchestrator 重跑"
+        )
+        return 2
     log(f"V0 冻结：status={visual_document.get('status')} hash={frozen_hash[:24]}")
     (output_dir / "v0-contract.json").write_text(
         json.dumps(v0_contract, ensure_ascii=False, indent=2),
