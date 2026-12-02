@@ -391,6 +391,27 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         self.assertEqual(by_tag["p"]["siblingCount"], 2)
         self.assertGreater(by_tag["p"]["start"], 0)
 
+    def test_source_map_records_codegen_node_id(self) -> None:
+        """证据链按 nodeId 匹配画布节点，插件必须把 data-node-id 写入映射。"""
+        (self.root / "src" / "App.jsx").write_text(
+            "export default function App() {\n"
+            "  return (\n"
+            '    <main data-node-id="nd_root">\n'
+            '      <button data-node-id="nd_btn">Go</button>\n'
+            "    </main>\n"
+            "  )\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        source_map = self._run_plugin()
+        by_node_id = {
+            item.get("nodeId"): item
+            for item in source_map["nodes"].values()
+            if item.get("nodeId")
+        }
+        self.assertEqual(set(by_node_id), {"nd_root", "nd_btn"})
+        self.assertEqual(by_node_id["nd_btn"]["tag"], "button")
+
     def test_oid_is_stable_across_line_shifts(self) -> None:
         first = self._run_plugin()
         first_oids = set(first["nodes"])

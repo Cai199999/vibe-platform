@@ -782,6 +782,7 @@ function buildJsxPlugin(filename) {
 
           recordSourceMapNode({
             oid,
+            nodeId: staticProps['data-node-id'] || '',
             file,
             start: Number.isFinite(elementNode.start) ? elementNode.start : 0,
             end: Number.isFinite(elementNode.end) ? elementNode.end : 0,
@@ -995,6 +996,7 @@ function transformVue(code, filename) {
     const { line, column } = lineColumnAt(code, start)
     recordSourceMapNode({
       oid,
+      nodeId: vueAttributeValue(node, 'data-node-id') || '',
       file,
       start,
       end,
