@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
+from ai_core.architect.graph import _with_v0_home_block
 from ai_core.architect.llm import (
     ArchitectContext,
     ContractDraft,
@@ -66,6 +68,29 @@ class VisualV0DeterministicTest(unittest.TestCase):
         self.assertTrue(report.ok, report.errors)
         root = result.visual_document.get("root") or {}
         self.assertEqual(root.get("type"), "page")
+
+    def test_home_block_fallback_adds_summary_component(self) -> None:
+        """V0 首页只有卡片时，确定性补 summary，而不是直接失败。"""
+        draft = ContractDraft(
+            contract_markdown="# 客户管理",
+            components=[
+                {"name": "客户卡片", "role": "card", "page": "/"},
+                {"name": "筛选栏", "role": "filter", "page": "/"},
+            ],
+        )
+        patched = _with_v0_home_block(
+            draft, project_id="proj_v0", title="客户管理"
+        )
+        self.assertEqual(len(patched.components), 3)
+        added = patched.components[-1]
+        self.assertEqual(added["role"], "summary")
+        self.assertEqual(added["page"], "/")
+        # 原组件保持不变。
+        self.assertEqual(draft.components[0]["name"], "客户卡片")
+        # 虚拟树必须真的包含新增区块，而不是只改契约列表。
+        report = validate_visual_document(patched.visual_document)
+        self.assertTrue(report.ok, report.errors)
+        self.assertIn("数据概览", json.dumps(patched.visual_document, ensure_ascii=False))
 
     def test_non_v0_phase_is_untouched(self) -> None:
         draft = _draft()

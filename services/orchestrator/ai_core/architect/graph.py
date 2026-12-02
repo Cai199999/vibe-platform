@@ -72,6 +72,7 @@ from ai_core.architect.skeleton import (
     latest_user_text,
     should_use_skeleton,
 )
+from ai_core.architect.visual import build_visual_document_from_contract
 from ai_core.architect.slots import merge_inferred_slots
 from ai_core.domain.architect import (
     APP_SHAPE_LABELS,
@@ -126,6 +127,45 @@ ARCHITECT_STREAMING_NODES = {
     "draft_contract",
     "revise_contract",
 }
+
+
+_V0_HOME_BLOCK_ISSUE = "V0 首页缺少数据 / 操作区块"
+
+
+def _with_v0_home_block(
+    draft: ContractDraft,
+    *,
+    project_id: str = "",
+    title: str = "未命名页面",
+) -> ContractDraft:
+    """V0 首页缺少数据区块时，确定性补一个指标概览。
+
+    模型偶尔只输出卡片 / 导航组件，结构门禁会拒绝整张虚拟树。这里补一个
+    ``summary`` 组件并重建虚拟树，让首页真的有可验证的业务区块；不改模型
+    已产出的页面、组件与交互。
+    """
+    components = [
+        dict(item) for item in (draft.components or []) if isinstance(item, dict)
+    ]
+    components.append(
+        {
+            "name": "数据概览",
+            "role": "summary",
+            "page": "/",
+            "region": "main",
+            "description": "按核心实体汇总关键指标，作为首页数据区块。",
+        }
+    )
+    visual = build_visual_document_from_contract(
+        title=title,
+        page_layout=draft.page_layout,
+        components=components,
+        project_id=project_id,
+        interactions=[],
+        api_routes=[],
+        frontend_routes=draft.frontend_routes,
+    )
+    return replace(draft, components=components, visual_document=visual)
 
 
 class ArchitectRunCancelledError(Exception):
@@ -825,6 +865,42 @@ class ArchitectGraphRunner:
             output_phase=output_phase,
         )
         issues = list(validation.issues)
+        # V0 首页缺数据区块是模型输出偏好问题，确定性补一个 summary 组件
+        # 比继续让模型重试更稳定；其余问题仍走原修复 / 失败路径。
+        if (
+            output_phase == "VISUAL_V0"
+            and validation.draft is not None
+            and any(_V0_HOME_BLOCK_ISSUE in issue for issue in issues)
+        ):
+            context = _context_from_state(state)
+            patched = validate_draft(
+                shape,
+                _with_v0_home_block(
+                    validation.draft,
+                    project_id=context.project_id,
+                    title=context.project_name or "未命名页面",
+                ),
+                project_mode=project_mode,
+                output_phase=output_phase,
+            )
+            if patched.valid and patched.draft is not None:
+                self._emit(
+                    "architect.contract.structural_repair",
+                    {
+                        "contractId": state.get("contract_id"),
+                        "reason": _V0_HOME_BLOCK_ISSUE,
+                        "addedComponent": "数据概览",
+                    },
+                    dedupe_key=(
+                        f"architect.contract.structural_repair:"
+                        f"{state.get('contract_id')}"
+                    ),
+                )
+                return {
+                    "contract_draft": draft_to_dict(patched.draft),
+                    "contract_issues": [],
+                    "status": "DRAFTING_CONTRACT",
+                }
         audit_problems: list[Any] = []
         if validation.valid and validation.draft is not None:
             # 契约确认前的最后一道自检：DDL 表、relations、apiRoutes 与
