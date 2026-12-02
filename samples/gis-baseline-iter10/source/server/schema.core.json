@@ -1,0 +1,672 @@
+{
+  "table": "users",
+  "entity": "LoginForm",
+  "engine": "mysql",
+  "columns": [
+    "id",
+    "username",
+    "password_hash",
+    "role",
+    "is_active",
+    "created_at",
+    "updated_at"
+  ],
+  "columnDefs": [
+    [
+      "id",
+      "INTEGER"
+    ],
+    [
+      "username",
+      "TEXT"
+    ],
+    [
+      "password_hash",
+      "TEXT"
+    ],
+    [
+      "role",
+      "TEXT"
+    ],
+    [
+      "is_active",
+      "INTEGER"
+    ],
+    [
+      "created_at",
+      "TEXT"
+    ],
+    [
+      "updated_at",
+      "TEXT"
+    ]
+  ],
+  "columnMeta": {
+    "id": {
+      "type": "BIGINT",
+      "sqliteType": "INTEGER",
+      "nullable": false,
+      "hasDefault": false,
+      "primary": true,
+      "unique": false,
+      "autoIncrement": true
+    },
+    "username": {
+      "type": "VARCHAR",
+      "sqliteType": "TEXT",
+      "nullable": false,
+      "hasDefault": false,
+      "primary": false,
+      "unique": true,
+      "autoIncrement": false
+    },
+    "password_hash": {
+      "type": "VARCHAR",
+      "sqliteType": "TEXT",
+      "nullable": false,
+      "hasDefault": false,
+      "primary": false,
+      "unique": false,
+      "autoIncrement": false
+    },
+    "role": {
+      "type": "ENUM",
+      "sqliteType": "TEXT",
+      "nullable": false,
+      "hasDefault": true,
+      "primary": false,
+      "unique": false,
+      "autoIncrement": false
+    },
+    "is_active": {
+      "type": "BOOLEAN",
+      "sqliteType": "INTEGER",
+      "nullable": false,
+      "hasDefault": true,
+      "primary": false,
+      "unique": false,
+      "autoIncrement": false
+    },
+    "created_at": {
+      "type": "TIMESTAMP",
+      "sqliteType": "TEXT",
+      "nullable": false,
+      "hasDefault": true,
+      "primary": false,
+      "unique": false,
+      "autoIncrement": false
+    },
+    "updated_at": {
+      "type": "TIMESTAMP",
+      "sqliteType": "TEXT",
+      "nullable": false,
+      "hasDefault": true,
+      "primary": false,
+      "unique": false,
+      "autoIncrement": false
+    }
+  },
+  "displayKey": "username",
+  "payloadKey": "username",
+  "tables": [
+    {
+      "table": "users",
+      "entity": "LoginForm",
+      "isCore": true,
+      "columns": [
+        "id",
+        "username",
+        "password_hash",
+        "role",
+        "is_active",
+        "created_at",
+        "updated_at"
+      ],
+      "columnDefs": [
+        [
+          "id",
+          "INTEGER"
+        ],
+        [
+          "username",
+          "TEXT"
+        ],
+        [
+          "password_hash",
+          "TEXT"
+        ],
+        [
+          "role",
+          "TEXT"
+        ],
+        [
+          "is_active",
+          "INTEGER"
+        ],
+        [
+          "created_at",
+          "TEXT"
+        ],
+        [
+          "updated_at",
+          "TEXT"
+        ]
+      ],
+      "columnMeta": {
+        "id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": true,
+          "unique": false,
+          "autoIncrement": true
+        },
+        "username": {
+          "type": "VARCHAR",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": true,
+          "autoIncrement": false
+        },
+        "password_hash": {
+          "type": "VARCHAR",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "role": {
+          "type": "ENUM",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "is_active": {
+          "type": "BOOLEAN",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "created_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "updated_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        }
+      },
+      "displayKey": "username",
+      "payloadKey": "username"
+    },
+    {
+      "table": "facility_points",
+      "entity": "LoginForm",
+      "isCore": false,
+      "columns": [
+        "id",
+        "name",
+        "location_type",
+        "longitude",
+        "latitude",
+        "status",
+        "created_by",
+        "created_at",
+        "updated_at"
+      ],
+      "columnDefs": [
+        [
+          "id",
+          "INTEGER"
+        ],
+        [
+          "name",
+          "TEXT"
+        ],
+        [
+          "location_type",
+          "TEXT"
+        ],
+        [
+          "longitude",
+          "REAL"
+        ],
+        [
+          "latitude",
+          "REAL"
+        ],
+        [
+          "status",
+          "TEXT"
+        ],
+        [
+          "created_by",
+          "INTEGER"
+        ],
+        [
+          "created_at",
+          "TEXT"
+        ],
+        [
+          "updated_at",
+          "TEXT"
+        ]
+      ],
+      "columnMeta": {
+        "id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": true,
+          "unique": false,
+          "autoIncrement": true
+        },
+        "name": {
+          "type": "VARCHAR",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "location_type": {
+          "type": "VARCHAR",
+          "sqliteType": "TEXT",
+          "nullable": true,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "longitude": {
+          "type": "DECIMAL",
+          "sqliteType": "REAL",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "latitude": {
+          "type": "DECIMAL",
+          "sqliteType": "REAL",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "status": {
+          "type": "ENUM",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "created_by": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "created_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "updated_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        }
+      },
+      "displayKey": "name",
+      "payloadKey": "name"
+    },
+    {
+      "table": "inspection_tasks",
+      "entity": "LoginForm",
+      "isCore": false,
+      "columns": [
+        "id",
+        "facility_point_id",
+        "assignee_id",
+        "creator_id",
+        "status",
+        "scheduled_at",
+        "completed_at",
+        "created_at",
+        "updated_at"
+      ],
+      "columnDefs": [
+        [
+          "id",
+          "INTEGER"
+        ],
+        [
+          "facility_point_id",
+          "INTEGER"
+        ],
+        [
+          "assignee_id",
+          "INTEGER"
+        ],
+        [
+          "creator_id",
+          "INTEGER"
+        ],
+        [
+          "status",
+          "TEXT"
+        ],
+        [
+          "scheduled_at",
+          "TEXT"
+        ],
+        [
+          "completed_at",
+          "TEXT"
+        ],
+        [
+          "created_at",
+          "TEXT"
+        ],
+        [
+          "updated_at",
+          "TEXT"
+        ]
+      ],
+      "columnMeta": {
+        "id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": true,
+          "unique": false,
+          "autoIncrement": true
+        },
+        "facility_point_id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "assignee_id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "creator_id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "status": {
+          "type": "ENUM",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "scheduled_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": true,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "completed_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": true,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "created_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "updated_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        }
+      },
+      "displayKey": "facility_point_id",
+      "payloadKey": "facility_point_id"
+    },
+    {
+      "table": "image_records",
+      "entity": "LoginForm",
+      "isCore": false,
+      "columns": [
+        "id",
+        "inspection_task_id",
+        "facility_point_id",
+        "uploaded_by",
+        "image_url",
+        "caption",
+        "recorded_at",
+        "created_at"
+      ],
+      "columnDefs": [
+        [
+          "id",
+          "INTEGER"
+        ],
+        [
+          "inspection_task_id",
+          "INTEGER"
+        ],
+        [
+          "facility_point_id",
+          "INTEGER"
+        ],
+        [
+          "uploaded_by",
+          "INTEGER"
+        ],
+        [
+          "image_url",
+          "TEXT"
+        ],
+        [
+          "caption",
+          "TEXT"
+        ],
+        [
+          "recorded_at",
+          "TEXT"
+        ],
+        [
+          "created_at",
+          "TEXT"
+        ]
+      ],
+      "columnMeta": {
+        "id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": true,
+          "unique": false,
+          "autoIncrement": true
+        },
+        "inspection_task_id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "facility_point_id": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "uploaded_by": {
+          "type": "BIGINT",
+          "sqliteType": "INTEGER",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "image_url": {
+          "type": "VARCHAR",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "caption": {
+          "type": "TEXT",
+          "sqliteType": "TEXT",
+          "nullable": true,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "recorded_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": true,
+          "hasDefault": false,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        },
+        "created_at": {
+          "type": "TIMESTAMP",
+          "sqliteType": "TEXT",
+          "nullable": false,
+          "hasDefault": true,
+          "primary": false,
+          "unique": false,
+          "autoIncrement": false
+        }
+      },
+      "displayKey": "inspection_task_id",
+      "payloadKey": "inspection_task_id"
+    }
+  ],
+  "relations": [
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "facility_points",
+      "foreignKey": "created_by",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "created_by_user",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "inspection_tasks",
+      "foreignKey": "assignee_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "assignee",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "inspection_tasks",
+      "foreignKey": "creator_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "creator",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "image_records",
+      "foreignKey": "uploaded_by",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "uploader",
+      "parentAlias": "user"
+    }
+  ],
+  "extraTables": [],
+  "source": "databaseDdl",
+  "contractId": "ctr_3b7a7e492953483d93ee"
+}

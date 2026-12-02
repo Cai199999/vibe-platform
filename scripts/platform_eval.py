@@ -292,7 +292,7 @@ def eval_contract_loop(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     )
 
     artifact = config.get("artifact") or {}
-    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
     contract = read_json(base / str(artifact.get("contract") or "contract.json"))
     source = base / str(artifact.get("source") or "source")
     api_routes = contract.get("apiRoutes") or []
@@ -378,7 +378,7 @@ def eval_contract_loop(root: Path, config: dict[str, Any]) -> dict[str, Any]:
 def eval_traceability(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     artifact = config.get("artifact") or {}
-    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
     source = base / str(artifact.get("source") or "source")
     metadata = read_json(base / str(artifact.get("metadata") or "metadata.json"))
     contract = read_json(base / str(artifact.get("contract") or "contract.json"))
@@ -579,7 +579,7 @@ def _deterministic_compile(root: Path, config: dict[str, Any]) -> tuple[bool, st
         return False, f"缺少运行环境：{exc}"
 
     artifact = config.get("artifact") or {}
-    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
     contract = read_json(base / str(artifact.get("contract") or "contract.json"))
     visual = read_json(base / str(artifact.get("visual") or "v0-visual-frozen.json"))
     try:
@@ -686,7 +686,7 @@ def eval_determinism(root: Path, config: dict[str, Any]) -> dict[str, Any]:
 def eval_delivery(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     artifact = config.get("artifact") or {}
-    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
     source = base / str(artifact.get("source") or "source")
     threshold = config.get("thresholds") or {}
     required = ("README.md", "docker-compose.yml", "Dockerfile", ".env.example")
@@ -742,7 +742,7 @@ def eval_delivery(root: Path, config: dict[str, Any]) -> dict[str, Any]:
 def eval_production_readiness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     artifact = config.get("artifact") or {}
-    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+    base = root / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
     source = base / str(artifact.get("source") or "source")
     contract = read_json(base / str(artifact.get("contract") or "contract.json"))
     metadata = read_json(base / str(artifact.get("metadata") or "metadata.json"))
@@ -846,7 +846,7 @@ def eval_security(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     artifact = config.get("artifact") or {}
     source = (
         root
-        / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+        / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
         / str(artifact.get("source") or "source")
     )
     add_check(
@@ -927,7 +927,7 @@ def eval_observability(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     artifact = config.get("artifact") or {}
     metadata = read_json(
         root
-        / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter9")
+        / str(artifact.get("baseline_dir") or "samples/gis-baseline-iter10")
         / str(artifact.get("metadata") or "metadata.json")
     )
     events = (metadata.get("events") or {}).get("counts") or {}

@@ -6,7 +6,7 @@ Architect（LLM + 契约装配），因此需要 BFF / python-ai 已启动。
 
 用法：
     python3 scripts/evidence_chain_live_check.py \
-      --baseline samples/gis-baseline-iter9
+      --baseline samples/gis-baseline-iter10
 
 退出码：0 无漂移；1 存在漂移或调用失败；2 输入缺失。
 """

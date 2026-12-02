@@ -1,0 +1,338 @@
+{
+  "prefix": "/api",
+  "table": "users",
+  "coreSchema": "server/schema.core.json",
+  "collection": "/api/v1/users",
+  "item": "/api/v1/users/:user_id",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "source": "express.template"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users",
+      "source": "express.collection"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users",
+      "source": "express.collection"
+    },
+    {
+      "method": "GET",
+      "path": "/api/data",
+      "source": "express.template"
+    },
+    {
+      "method": "POST",
+      "path": "/api/data",
+      "source": "express.template"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/:user_id",
+      "source": "express.item"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/users/:user_id",
+      "source": "express.item"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/users/:user_id",
+      "source": "express.item"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/users/:user_id",
+      "source": "express.item"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/:id/created_by_user",
+      "source": "express.relation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/:id/created_by_user",
+      "source": "express.relation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/:id/assignee",
+      "source": "express.relation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/:id/assignee",
+      "source": "express.relation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/:id/creator",
+      "source": "express.relation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/:id/creator",
+      "source": "express.relation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/:id/uploader",
+      "source": "express.relation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/:id/uploader",
+      "source": "express.relation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/login",
+      "source": "express.auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/facility-points",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/facility-points",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/facility-points/:point_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/facility-points/:point_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/facility-points/:point_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/inspection-tasks",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks/:task_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/inspection-tasks/:task_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/inspection-tasks/:task_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/image-records",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/image-records",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/image-records/:record_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/image-records/:record_id",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/logout",
+      "source": "express.contract"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/users/:user_id/password",
+      "source": "express.contract"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks/:task_id/image-records",
+      "source": "express.contract"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/inspection-tasks/:task_id/image-records",
+      "source": "express.contract"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboard/summary",
+      "source": "express.contract"
+    }
+  ],
+  "contractRoutes": [
+    {
+      "method": "POST",
+      "path": "/api/v1/users/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/logout"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/{user_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/users/{user_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/users/{user_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/users/{user_id}/password"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/facility-points"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/facility-points"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/facility-points/{point_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/facility-points/{point_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/facility-points/{point_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/inspection-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks/{task_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/inspection-tasks/{task_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/inspection-tasks/{task_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/inspection-tasks/{task_id}/image-records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/inspection-tasks/{task_id}/image-records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/image-records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/image-records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/image-records/{record_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/image-records/{record_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboard/summary"
+    }
+  ],
+  "relations": [
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "facility_points",
+      "foreignKey": "created_by",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "created_by_user",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "inspection_tasks",
+      "foreignKey": "assignee_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "assignee",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "inspection_tasks",
+      "foreignKey": "creator_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "creator",
+      "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "users",
+      "childTable": "image_records",
+      "foreignKey": "uploaded_by",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "uploader",
+      "parentAlias": "user"
+    }
+  ]
+}

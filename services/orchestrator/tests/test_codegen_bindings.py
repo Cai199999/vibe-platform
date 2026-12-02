@@ -15,6 +15,7 @@ from ai_core.codegen.visual_extensions import (
     load_visual_extensions,
 )
 from ai_core.fullstack.graph import _merge_package_manifests
+from ai_core.domain.architect import ArchitectApiRoute
 from ai_core.domain.visual_document import (
     VisualDocument,
     VisualNode,
@@ -81,6 +82,40 @@ class ContractBindingTests(unittest.TestCase):
         )
         self.assertEqual(enriched.bindings, [])
         self.assertEqual(enriched.interactions, [])
+
+    def test_upload_change_prefers_post_and_compiles_upload_panel(self) -> None:
+        document = VisualDocument(
+            doc_id="vdoc_upload_binding",
+            title="影像上传",
+            root=VisualNode(
+                id="nd_upload_page",
+                type="page",
+                name="影像上传页",
+                children=[
+                    VisualNode(id="nd_upload", type="component", name="影像上传")
+                ],
+            ),
+        )
+        route = "/api/v1/facilities/{facility_id}/images"
+        enriched = apply_contract_interactions(
+            freeze_visual_document(document),
+            [
+                {
+                    "component": "影像上传",
+                    "event": "change",
+                    "apiRoute": route,
+                    "logic": "选择文件后上传",
+                }
+            ],
+            api_routes=[
+                ArchitectApiRoute(method="GET", path=route),
+                ArchitectApiRoute(method="POST", path=route),
+            ],
+        )
+        self.assertEqual(enriched.bindings[0].method, "POST")
+        compiled = compile_visual_document(enriched, include_interactions=True)
+        self.assertIn("src/UploadPanel.jsx", compiled.files)
+        self.assertIn("<UploadPanel", compiled.files["src/App.jsx"])
 
     def test_compiler_emits_api_runtime_for_frozen_document(self) -> None:
         frozen = freeze_visual_document(_document())

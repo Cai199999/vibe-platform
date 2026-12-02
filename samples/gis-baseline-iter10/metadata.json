@@ -1,0 +1,99 @@
+{
+  "generatedAt": "2026-12-02T14:42:49+0800",
+  "baseUrl": "http://127.0.0.1:8080",
+  "goal": "做一个可上线的 GIS 任务管理平台，面向城市设施巡检团队。核心功能：1) 地图总览，支持底图 / 设施点 / 巡检路线图层切换；2) 设施点位管理，支持增删改查、按类型与状态筛选；3) 空间查询，支持按当前位置或框选范围查询附近设施；4) 巡检任务工单，支持创建、指派、状态流转（待处理 / 进行中 / 已完成）和逾期标记；5) 影像上传与记录关联到设施；6) 登录与角色权限（管理员 / 巡检员）。要求使用真实数据库持久化、真实地图数据，交付可 Docker 部署的 Web 应用。",
+  "projectId": "prj_gis_resume_b428370d47",
+  "projectName": "GIS 任务管理平台",
+  "qualityTier": "L3_PRODUCTION",
+  "llmProvider": "deepseek",
+  "solutionChoice": {
+    "optionId": "opt_reuse_opengeos_geoai",
+    "kind": "REUSE",
+    "title": "opengeos/geoai",
+    "sourceUrl": "https://github.com/opengeos/geoai",
+    "license": "MIT",
+    "summary": "GeoAI: Artificial Intelligence for Geospatial Data",
+    "integrationPlan": "以 opengeos/geoai 为依赖；业务模型、页面与权限按契约自研，不复制整站业务代码。",
+    "notes": [
+      "来源：local",
+      "集成成本：LOW"
+    ]
+  },
+  "discovery": {
+    "provider": "github+local+llm",
+    "degraded": false,
+    "recommendedOptionId": "opt_reuse_opengeos_geoai",
+    "options": [
+      {
+        "optionId": "opt_reuse_opengeos_geoai",
+        "kind": "REUSE",
+        "title": "opengeos/geoai",
+        "source": "local",
+        "fitScore": 0.96
+      },
+      {
+        "optionId": "opt_adapt_matheusconstantino_poc_geoserver_sqlserv",
+        "kind": "ADAPT",
+        "title": "MatheusConstantino/poc-geoserver-sqlserver",
+        "source": "github",
+        "fitScore": 0.902
+      },
+      {
+        "optionId": "opt_build",
+        "kind": "BUILD",
+        "title": "自研方案",
+        "source": "build",
+        "fitScore": 0.6
+      }
+    ]
+  },
+  "v0RunId": "arc_gis_v0_c4e8f191b5",
+  "backendRunId": "arc_gis_be_59469e8b73",
+  "fullstackRunId": "fsk_gis_7214a65bd2",
+  "contractId": "ctr_3b7a7e492953483d93ee",
+  "visualContentHash": "sha256:a8c1983e98f13b1944647645127a2a3ca96ac9c792b461113504a652c1f5b3b4",
+  "sandboxId": "sbx_a8a7ba66bead40268d50",
+  "previewUrl": "http://127.0.0.1:36497",
+  "collectionPath": "/api/v1/users",
+  "databaseEngine": "mysql",
+  "orm": "sequelize",
+  "infraFiles": [
+    ".dockerignore",
+    ".env.example",
+    "DEPLOY.md",
+    "Dockerfile",
+    "README.md",
+    "docker-compose.yml",
+    "render.yaml"
+  ],
+  "fullstackStatus": "SUCCEEDED",
+  "fullstackSteps": [],
+  "contractSummary": {
+    "appShape": "full_stack_system",
+    "apiRoutes": 25,
+    "tables": 4,
+    "frontendRoutes": 6,
+    "components": 14,
+    "visualNodes": 207
+  },
+  "sourceDir": "/home/admin1/Workspace/vibe-platform/samples/gis-baseline-iter10/source",
+  "elapsedSeconds": 50.5,
+  "events": {
+    "counts": {
+      "fullstack.started": 1,
+      "agent.fastpath.granted": 1,
+      "fullstack.node.started": 7,
+      "agent.action": 34,
+      "fullstack.node.output": 34,
+      "fullstack.node.completed": 7,
+      "fullstack.visual.codegen": 1,
+      "fullstack.consistency.report": 1,
+      "fullstack.sandbox.restarting": 1,
+      "fullstack.sandbox.ready": 1,
+      "agent.fastpath.revoked": 1,
+      "fullstack.completed": 2
+    },
+    "total": 91
+  },
+  "resumedFrom": "/home/admin1/Workspace/vibe-platform/samples/gis-baseline-iter10"
+}

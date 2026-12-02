@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from typing import Any, Iterable
 
 from ai_core.domain.visual_document import (
@@ -43,6 +44,7 @@ def apply_contract_interactions(
     interactions: Iterable[Any] | None,
     *,
     source: str = "contract",
+    api_routes: Iterable[Any] | None = None,
 ) -> VisualDocument | None:
     """返回带 interaction/binding 的文档副本；无匹配时原样返回。
 
@@ -62,6 +64,13 @@ def apply_contract_interactions(
         (binding.node_id, binding.endpoint_hint, binding.method)
         for binding in doc.bindings
     }
+    route_methods: dict[str, set[str]] = {}
+    for route in api_routes or []:
+        path = _field(route, "path")
+        method = _field(route, "method").upper()
+        if path and method:
+            route_methods.setdefault(_route_shape(path), set()).add(method)
+
     bindings = list(doc.bindings)
     visual_interactions = list(doc.interactions)
     for raw in interactions:
@@ -79,7 +88,7 @@ def apply_contract_interactions(
             )
             continue
         action = _action_for(route, event)
-        method = _method_for(event)
+        method = _resolve_method(route, event, component, route_methods)
         key = (node.id, route, method)
         if key in existing_keys:
             continue
@@ -173,6 +182,44 @@ def _action_for(route: str, event: str) -> str:
     if event in {"submit", "save"}:
         return "submit"
     return "call_api"
+
+
+_UPLOAD_ROUTE_MARKERS = (
+    "上传",
+    "upload",
+    "附件",
+    "影像",
+    "image",
+    "file",
+    "multipart",
+)
+
+
+def _route_shape(path: str) -> str:
+    return re.sub(r"\{[^/{}]+\}|:[A-Za-z_][A-Za-z0-9_]*", "{}", str(path or ""))
+
+
+def _resolve_method(
+    route: str,
+    event: str,
+    component: str,
+    route_methods: dict[str, set[str]],
+) -> str:
+    """同形路由有多个方法时，按事件与上传语义选择，避免 change→GET。"""
+    methods = route_methods.get(_route_shape(route), set())
+    text = f"{component} {route}".casefold()
+    if event in {"submit", "save"}:
+        preferred = ["POST", "PUT", "PATCH", "GET"]
+    elif any(marker in text for marker in _UPLOAD_ROUTE_MARKERS):
+        preferred = ["POST", "PUT", "PATCH", "GET"]
+    elif event in {"delete", "remove"}:
+        preferred = ["DELETE", "GET"]
+    else:
+        preferred = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    for method in preferred:
+        if method in methods:
+            return method
+    return _method_for(event)
 
 
 def _method_for(event: str) -> str:
