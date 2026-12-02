@@ -470,14 +470,21 @@ async function runTask(browser, task) {
     const frame = page.frameLocator('.tab-window.is-active .canvas-live-frame')
     await frame.locator('body').waitFor({ state: 'visible', timeout: 60000 })
     // Vite 冷启动 / HMR 首次编译可能晚于 fullstack 终态几秒；
-    // 在 30s 内轮询正文，避免把“预览还没挂载”误判为“页面为空”。
+    // 在 60s 内轮询正文，且不能把“加载中…”当作可用内容。
+    const loadingMarkers = ['加载中', '载入中', 'Loading', 'loading…']
     let text = ''
-    const liveDeadline = Date.now() + 30000
+    let contentLoading = false
+    let requiresLogin = false
+    const liveDeadline = Date.now() + 60000
     while (Date.now() < liveDeadline) {
       text = await frame.locator('body').innerText().catch(() => '')
-      if (text.trim().length >= 20) break
+      contentLoading = loadingMarkers.some((marker) => text.includes(marker))
+      requiresLogin = /登录后|请登录|用户名|ADMIN_PASSWORD/.test(text)
+      if (text.trim().length >= 20 && !contentLoading) break
       await page.waitForTimeout(500)
     }
+    record.contentLoading = contentLoading
+    record.requiresLogin = requiresLogin
     record.liveTextLength = text.trim().length
     record.liveTextSample = text.trim().slice(0, 300)
     record.previewUrl = await active
@@ -539,6 +546,8 @@ async function runTask(browser, task) {
         : true,
       fullstackSucceeded: record.timeline.fullstackReadyMs > 0,
       liveUsable: record.liveTextLength >= 20,
+      // 页面外壳有文字不代表业务内容可用；“加载中…”未消失时不算自动验收。
+      contentLoaded: !record.contentLoading,
       noPageErrors: errors.length === 0,
     }
     record.acceptance.autoAccepted =
@@ -559,6 +568,8 @@ async function runTask(browser, task) {
       firstUsableMs: record.timeline.firstUsableMs,
       v0Nodes: record.v0Nodes,
       liveTextLength: record.liveTextLength,
+      contentLoading: record.contentLoading || undefined,
+      requiresLogin: record.requiresLogin || undefined,
       autoAccepted: record.acceptance.autoAccepted,
       error: record.error || undefined,
     })
