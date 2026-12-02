@@ -253,8 +253,34 @@ class ArchitectService:
             )
         run_id = request.run_id or f"arc_{uuid.uuid4().hex[:20]}"
         fingerprint = _request_fingerprint(request)
+        # 真实灰度：按租户与 Run 稳定分桶选择 CANARY 模型候选。
+        canary_selection: dict[str, Any] | None = None
+        llm_settings = self._settings
+        if self._llm_override is None:
+            try:
+                from ai_core.flywheel.routing import (
+                    override_model_settings,
+                    validate_model_payload,
+                )
+                from ai_core.flywheel.service import get_flywheel_service
+
+                selected = get_flywheel_service().route(
+                    request.tenant_id or "default",
+                    kind="model",
+                    key=run_id,
+                )
+                model = (
+                    validate_model_payload(selected.get("payload"))
+                    if selected
+                    else ""
+                )
+                if selected and model:
+                    canary_selection = {**selected, "model": model}
+                    llm_settings = override_model_settings(self._settings, model)
+            except Exception:  # pragma: no cover - 飞轮故障不能阻断 Run
+                logger.exception("Architect 灰度路由失败 run=%s", run_id)
         llm = self._llm_override or build_architect_llm(
-            request.options.llm_provider, self._settings
+            request.options.llm_provider, llm_settings
         )
         with _ACTIVE_LOCK:
             existing = _ACTIVE_RUNS.get(run_id)
@@ -305,6 +331,20 @@ class ArchitectService:
             },
             dedupe_key=f"architect.started:{run_id}",
         )
+        if canary_selection:
+            active.buffer.emit(
+                "architect.canary.selected",
+                {
+                    "runId": run_id,
+                    "candidateId": canary_selection.get("candidateId"),
+                    "version": canary_selection.get("version"),
+                    "kind": "model",
+                    "model": canary_selection.get("model"),
+                    "percent": canary_selection.get("percent"),
+                    "bucket": canary_selection.get("bucket"),
+                },
+                dedupe_key=f"architect.canary.selected:{run_id}",
+            )
         threading.Thread(
             target=get_run_guard().wrap(self._run_worker),
             args=(active,),

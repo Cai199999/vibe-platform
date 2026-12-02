@@ -105,6 +105,22 @@ def get_summary(tenant: str = Depends(tenant_id)) -> dict[str, Any]:
     return _call(get_flywheel_service().summary, tenant)
 
 
+@router.get("/route")
+def route_canary(
+    kind: str = "model",
+    key: str = "",
+    tenant: str = Depends(tenant_id),
+) -> dict[str, Any]:
+    """按灰度比例选择候选；只返回选择结果，不改变调用方行为。"""
+    selected = _call(
+        get_flywheel_service().route,
+        tenant,
+        kind=kind,
+        key=key,
+    )
+    return {"tenantId": tenant, "kind": kind, "key": key, "selected": selected}
+
+
 # ------------------------------------------------------------
 # 反馈
 # ------------------------------------------------------------

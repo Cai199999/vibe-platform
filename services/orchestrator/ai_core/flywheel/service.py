@@ -23,6 +23,7 @@ from ai_core.flywheel.models import (
     redact_text,
     utc_now,
 )
+from ai_core.flywheel.routing import select_canary
 from ai_core.flywheel.simulated_users import (
     Persona,
     build_simulated_cases,
@@ -544,6 +545,49 @@ class FlywheelService:
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         return self.store.list_ledger(tenant_id, candidate_id=candidate_id, limit=limit)
+
+    # ------------------------------------------------------------
+    # 真实灰度路由
+    # ------------------------------------------------------------
+    def route(
+        self,
+        tenant_id: str,
+        *,
+        kind: str,
+        key: str,
+        actor: str = "flywheel-router",
+    ) -> dict[str, Any] | None:
+        """按 CANARY 候选的百分比为本次 Run 选择版本并记账。
+
+        只做选择，不应用 payload；调用方（Architect）读取 ``payload.model``
+        后自行切换模型。未命中返回 None，保持基线行为。
+        """
+        if not str(key or "").strip():
+            return None
+        candidates = self.store.list_candidates(
+            tenant_id, status="CANARY", kind=kind, limit=1000
+        )
+        selected = select_canary(candidates, str(key))
+        if not selected:
+            return None
+        self.store.append_ledger(
+            tenant_id,
+            build_ledger_event(
+                tenant_id=tenant_id,
+                candidate_id=str(selected["candidateId"]),
+                event_type="candidate.routed",
+                actor=actor,
+                from_status="CANARY",
+                to_status="CANARY",
+                detail={
+                    "key": str(key),
+                    "bucket": selected["bucket"],
+                    "percent": selected["percent"],
+                    "version": selected["version"],
+                },
+            ),
+        )
+        return selected
 
     # ------------------------------------------------------------
     # 看板摘要

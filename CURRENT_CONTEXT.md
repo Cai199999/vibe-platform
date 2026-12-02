@@ -193,4 +193,5 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 证据链修复：`inspect_plugin` 把 `data-node-id` 写入 source map `nodeId`（React JSX + Vue），iter9 重建后证据链 **pages 4/4、sourceTrace 60/60**，warning 6→2；新增回归测试。GIS baseline 刷新为 **100 A**。
 - 上传闭环：`change` + 上传语义统一推断 POST；Visual CodeGen 生成 `src/UploadPanel.jsx`（路径参数 + 文件选择 + FormData）。反馈组件 `FlywheelFeedbackBar` 已挂到运行时详情抽屉。
 - G1 复跑：首轮 **1/5**（V0 首页缺数据区块 ×3、契约等待超时 ×1）；修复 V0 确定性补 `summary` 并重建虚拟树、契约等待 180s→300s 后完整 **5/5**。严格口径（`contentLoaded` 排除“加载中…”）最终 **5/5**，P50/P95 **455.4s / 499.3s**，Architect 成本 **¥1.409238**。产物 `reports/g1/runs/2026-12-02T04-24-23-478-auto/`。中途 3/5 为“确认视觉后回到演示项目 / 面板未重开”的 UI 竞态，已加项目重开与顶部入口兜底，单跑 blog/expense 均通过。
-- 边界：人工接受率仍 `PENDING`、回滚率 `NOT_EXERCISED`；canary 百分比仅登记、无真实流量切分；`.git` 已清理完整（reflog 清空、dangling 已 prune）。
+- 真实灰度流量：`kind=model` 的 CANARY 候选按租户 + Run ID 稳定分桶，Architect 启动时命中即切换模型并发 `architect.canary.selected`，台账写 `candidate.routed`；回滚后立即停止。HTTP 实测：key 命中、非命中、回滚后均符合预期，6 项路由测试 + 全量 **991** 项通过。
+- 边界：人工接受率仍 `PENDING`、回滚率 `NOT_EXERCISED`；prompt / rules / generator 候选的灰度语义未定义；`.git` 已清理完整（reflog 清空、dangling 已 prune）。
