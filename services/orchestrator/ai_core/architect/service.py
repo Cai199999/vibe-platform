@@ -253,35 +253,48 @@ class ArchitectService:
             )
         run_id = request.run_id or f"arc_{uuid.uuid4().hex[:20]}"
         fingerprint = _request_fingerprint(request)
-        # 真实灰度：按租户与 Run 稳定分桶选择 CANARY 模型候选。
-        canary_selection: dict[str, Any] | None = None
+        # 真实灰度：按租户与 Run 稳定分桶选择 CANARY 模型 / Prompt 候选。
+        canary_selections: list[dict[str, Any]] = []
         llm_settings = self._settings
         if self._llm_override is None:
             try:
                 from ai_core.flywheel.routing import (
                     override_model_settings,
                     validate_model_payload,
+                    validate_prompt_payload,
                 )
                 from ai_core.flywheel.service import get_flywheel_service
 
-                selected = get_flywheel_service().route(
-                    request.tenant_id or "default",
-                    kind="model",
-                    key=run_id,
-                )
+                router = get_flywheel_service()
+                tenant = request.tenant_id or "default"
+                model_selection = router.route(tenant, kind="model", key=run_id)
                 model = (
-                    validate_model_payload(selected.get("payload"))
-                    if selected
+                    validate_model_payload(model_selection.get("payload"))
+                    if model_selection
                     else ""
                 )
-                if selected and model:
-                    canary_selection = {**selected, "model": model}
+                if model_selection and model:
+                    canary_selections.append({**model_selection, "model": model})
                     llm_settings = override_model_settings(self._settings, model)
+
+                prompt_selection = router.route(tenant, kind="prompt", key=run_id)
+                appendix = (
+                    validate_prompt_payload(prompt_selection.get("payload"))
+                    if prompt_selection
+                    else ""
+                )
+                if prompt_selection and appendix:
+                    canary_selections.append(
+                        {**prompt_selection, "appendix": appendix}
+                    )
             except Exception:  # pragma: no cover - 飞轮故障不能阻断 Run
                 logger.exception("Architect 灰度路由失败 run=%s", run_id)
         llm = self._llm_override or build_architect_llm(
             request.options.llm_provider, llm_settings
         )
+        for selection in canary_selections:
+            if selection.get("appendix") and hasattr(llm, "prompt_appendix"):
+                llm.prompt_appendix = selection["appendix"]
         with _ACTIVE_LOCK:
             existing = _ACTIVE_RUNS.get(run_id)
             if existing is not None:
@@ -331,19 +344,26 @@ class ArchitectService:
             },
             dedupe_key=f"architect.started:{run_id}",
         )
-        if canary_selection:
+        for selection in canary_selections:
+            event_payload: dict[str, Any] = {
+                "runId": run_id,
+                "candidateId": selection.get("candidateId"),
+                "version": selection.get("version"),
+                "kind": selection.get("kind"),
+                "percent": selection.get("percent"),
+                "bucket": selection.get("bucket"),
+            }
+            if selection.get("model"):
+                event_payload["model"] = selection["model"]
+            if selection.get("appendix"):
+                event_payload["appendixPreview"] = selection["appendix"][:120]
             active.buffer.emit(
                 "architect.canary.selected",
-                {
-                    "runId": run_id,
-                    "candidateId": canary_selection.get("candidateId"),
-                    "version": canary_selection.get("version"),
-                    "kind": "model",
-                    "model": canary_selection.get("model"),
-                    "percent": canary_selection.get("percent"),
-                    "bucket": canary_selection.get("bucket"),
-                },
-                dedupe_key=f"architect.canary.selected:{run_id}",
+                event_payload,
+                dedupe_key=(
+                    f"architect.canary.selected:{run_id}:"
+                    f"{selection.get('kind')}"
+                ),
             )
         threading.Thread(
             target=get_run_guard().wrap(self._run_worker),

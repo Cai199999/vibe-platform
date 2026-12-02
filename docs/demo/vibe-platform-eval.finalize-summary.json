@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-    "sha256": "72e1102dfd936695865233e5b1888f13e9921a5be38e569d9de077b4c1d34e19",
-    "bytes": 5622
+    "sha256": "d1afd5d823204826909993ee626d5e66f0872040c76372d3c3776a11db984a2d",
+    "bytes": 5649
   },
   "artifact": {
     "path": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
-    "sha256": "58071fb119b97bb38ae753dddf5a5bf7656023b39aa3447ca7efe03bb2259dfe",
-    "bytes": 577711
+    "sha256": "972446a91ea5019fd108b114012660f5a79fb6d90317ea38325d924d8a541623",
+    "bytes": 577803
   },
   "gates": {
     "validate": "pass",
@@ -32,7 +32,7 @@
     "summaryReceipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize-summary.json"
   },
   "visualReview": "not-requested",
-  "durationMs": 2121,
+  "durationMs": 2566,
   "browserCheck": {
     "requested": false,
     "ran": false

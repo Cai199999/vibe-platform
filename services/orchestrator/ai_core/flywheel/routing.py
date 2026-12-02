@@ -55,6 +55,12 @@ def validate_model_payload(payload: dict[str, Any] | None) -> str:
     return model if MODEL_RE.match(model) else ""
 
 
+def validate_prompt_payload(payload: dict[str, Any] | None) -> str:
+    """读取 prompt 候选的附加指令；限制长度，空值视为未配置。"""
+    appendix = str((payload or {}).get("appendix") or "").strip()
+    return appendix[:4000]
+
+
 # 这些字段覆盖 Agent 任务级模型映射；任务级字段为空时回退 deepseek_model。
 MODEL_SETTING_FIELDS = (
     "deepseek_model",
@@ -88,4 +94,5 @@ __all__ = [
     "override_model_settings",
     "select_canary",
     "validate_model_payload",
+    "validate_prompt_payload",
 ]

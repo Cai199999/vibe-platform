@@ -7,11 +7,13 @@ import unittest
 from pathlib import Path
 
 from ai_core.config import Settings
+from ai_core.architect.llm import DeepSeekArchitectLLM
 from ai_core.flywheel.routing import (
     bucket_for,
     override_model_settings,
     select_canary,
     validate_model_payload,
+    validate_prompt_payload,
 )
 from ai_core.flywheel.service import FlywheelService
 
@@ -70,6 +72,30 @@ class RoutingUnitTest(unittest.TestCase):
         self.assertEqual(validate_model_payload({"model": "bad model!"}), "")
         self.assertEqual(validate_model_payload(None), "")
 
+    def test_prompt_payload_is_trimmed_and_bounded(self) -> None:
+        self.assertEqual(
+            validate_prompt_payload({"appendix": "  优先输出中文  "}),
+            "优先输出中文",
+        )
+        self.assertEqual(validate_prompt_payload({}), "")
+        self.assertEqual(len(validate_prompt_payload({"appendix": "x" * 5000})), 4000)
+
+    def test_prompt_appendix_reaches_model_client(self) -> None:
+        captured: dict[str, str] = {}
+
+        class FakeClient:
+            def generate(self, task, system, human):  # noqa: ANN001
+                captured["system"] = system
+                return "ok"
+
+        llm = DeepSeekArchitectLLM(
+            Settings(deepseek_api_key="test-key"), client=FakeClient()
+        )
+        llm.prompt_appendix = "灰度附加指令"
+        llm._invoke("architect_contract", "SYS", "HUMAN")
+        self.assertIn("SYS", captured["system"])
+        self.assertIn("灰度附加指令", captured["system"])
+
     def test_model_settings_override_is_a_copy(self) -> None:
         settings = Settings(deepseek_model="baseline")
         patched = override_model_settings(settings, "candidate-model")
@@ -117,6 +143,29 @@ class RoutingServiceTest(unittest.TestCase):
         routed = [item for item in ledger if item["type"] == "candidate.routed"]
         self.assertEqual(len(routed), len(hits))
         self.assertEqual(self.service.route("other", kind="model", key="run_1"), None)
+
+    def test_prompt_candidate_routes_appendix(self) -> None:
+        candidate = self.service.register_candidate(
+            "t",
+            kind="prompt",
+            version="p1",
+            payload={"appendix": "优先输出中文"},
+            baseline_metrics=BASELINE,
+        )
+        self.service.evaluate_candidate(
+            "t", candidate["id"], candidate_metrics=OK
+        )
+        self.service.approve_candidate("t", candidate["id"], approved_by="bob")
+        self.service.start_canary("t", candidate["id"], percent=10)
+        hits = [
+            self.service.route("t", kind="prompt", key=f"run_{index}")
+            for index in range(200)
+        ]
+        selected = [item for item in hits if item]
+        self.assertTrue(selected)
+        self.assertEqual(
+            selected[0]["payload"]["appendix"], "优先输出中文"
+        )
 
     def test_rollback_stops_routing(self) -> None:
         candidate = self._canary_model_candidate("t")

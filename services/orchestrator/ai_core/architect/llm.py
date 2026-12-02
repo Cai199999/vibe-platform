@@ -1141,6 +1141,8 @@ class DeepSeekArchitectLLM(ArchitectLLM):
             )
         # 应用层只依赖 ModelClient 端口，模型分级与 SDK 由适配器负责。
         self._client = client or DeepSeekClient(self.settings)
+        # 灰度 prompt 候选的附加指令；空串时完全保持基线行为。
+        self.prompt_appendix = ""
 
     def analyze(self, context: ArchitectContext) -> ArchitectAnalysis:
         system = (
@@ -1625,6 +1627,8 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         return answer
 
     def _invoke(self, task: str, system: str, human: str) -> str:
+        if self.prompt_appendix:
+            system = f"{system}\n\n{self.prompt_appendix}"
         try:
             return self._client.generate(task, system, human)
         except ModelClientError as exc:
@@ -1638,6 +1642,8 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         json_schema: dict[str, Any] | None = None,
     ) -> str:
         """调用强制 JSON 输出的模型；端口默认实现会退化为 generate。"""
+        if self.prompt_appendix:
+            system = f"{system}\n\n{self.prompt_appendix}"
         try:
             return self._client.generate_json(
                 task,
