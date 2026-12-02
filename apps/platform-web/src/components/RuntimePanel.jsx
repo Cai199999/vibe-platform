@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { useAuth } from '../auth/AuthContext.jsx'
 import DeployGuideDialog from './DeployGuideDialog.jsx'
 import DiffView from './DiffView.jsx'
+import FlywheelFeedbackBar from './FlywheelFeedbackBar.jsx'
 import InspectDraftCard from './InspectDraftCard.jsx'
 import ScaledPreview from './ScaledPreview.jsx'
 import VirtualList from './VirtualList.jsx'
@@ -482,6 +484,8 @@ function annotationAstPath(annotation, index) {
 /** 开发者详情抽屉：底部状态栏拉起，执行中也可查看。 */
 function RunDetails({
   result,
+  projectId = '',
+  token,
   annotations = [],
   timeline = [],
   modelProvider = 'auto',
@@ -529,6 +533,12 @@ function RunDetails({
             退出码 <code>{verify ? verify.exitCode : '—'}</code>
           </span>
         </div>
+
+        <FlywheelFeedbackBar
+          token={token}
+          projectId={projectId}
+          runId={result?.runId}
+        />
 
         {result?.error && <div className="error-box">{result.error}</div>}
 
@@ -713,6 +723,7 @@ export default function RuntimePanel({
   dragRollback = null,
   dragCommit = null,
 }) {
+  const { session } = useAuth()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [deployOpen, setDeployOpen] = useState(false)
   const {
@@ -1109,6 +1120,8 @@ export default function RuntimePanel({
         {detailsOpen && (
           <RunDetails
             result={result}
+            projectId={projectId}
+            token={session?.token}
             annotations={annotations}
             timeline={timeline}
             modelProvider={modelProvider}

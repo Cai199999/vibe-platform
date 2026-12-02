@@ -191,4 +191,6 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - BFF / Admin 接入：`FlywheelProxyService` + `FlywheelFeedbackController`（`POST /api/v1/flywheel/feedback`）+ `AdminFlywheelController`（摘要 / 候选 / 台账 / 审批 / 灰度 / 回填 / 全量 / 回滚 / 拒绝）；AdminPage 新增「评测飞轮」面板。BFF **54** 项、前端 **105** 项 + build 通过。
 - 真实 HTTP 冒烟（python-ai 容器，独立端口）：反馈脱敏、模拟数据集、注册→评测→审批→灰度→回填→全量，台账 6 条，summary `PROMOTED=1`，全部通过。
 - 证据链修复：`inspect_plugin` 把 `data-node-id` 写入 source map `nodeId`（React JSX + Vue），iter9 重建后证据链 **pages 4/4、sourceTrace 60/60**，warning 6→2；新增回归测试。GIS baseline 刷新为 **100 A**。
-- 边界：用户侧仍无 UI 反馈按钮；canary 百分比仅登记、无真实流量切分；`.git` 已清理完整（reflog 清空、dangling 已 prune）。
+- 上传闭环：`change` + 上传语义统一推断 POST；Visual CodeGen 生成 `src/UploadPanel.jsx`（路径参数 + 文件选择 + FormData）。反馈组件 `FlywheelFeedbackBar` 已挂到运行时详情抽屉。
+- G1 复跑：首轮 **1/5**（V0 首页缺数据区块 ×3、契约等待超时 ×1）；修复 V0 确定性补 `summary` 并重建虚拟树、契约等待 180s→300s 后，完整 **5/5 PASS**，P50/P95 **570.2s / 655.6s**，Architect 成本 **¥1.234716**。产物 `reports/g1/runs/2026-12-02T02-26-25-647-auto/`。
+- 边界：人工接受率仍 `PENDING`、回滚率 `NOT_EXERCISED`；canary 百分比仅登记、无真实流量切分；`.git` 已清理完整（reflog 清空、dangling 已 prune）。
