@@ -436,6 +436,50 @@ app.delete("/api/v1/inspection-tasks/:task_id", asyncHandler(async (request, res
   response.json(await deleteTableRecord("inspection_tasks", request.params.task_id))
 }))
 
+// 主从表真实 CRUD：inspection_tasks -> image_records
+app.get("/api/v1/inspection-tasks/:task_id/image-records", asyncHandler(async (request, response) => {
+  const page = Math.max(1, Number(request.query.page || 1))
+  const size = Math.min(100, Math.max(1, Number(request.query.size || 20)))
+  const task = await getTableRecord("inspection_tasks", request.params.task_id)
+  if (!task) {
+    return response
+      .status(404)
+      .json({ code: 'PARENT_NOT_FOUND', message: '父记录不存在' })
+  }
+  const allChildren = await listTableRecords("image_records", { page: 1, size: 10000 })
+  const children = allChildren.items.filter(
+    (item) => item.inspection_task_id === Number(request.params.task_id)
+  )
+  const start = (page - 1) * size
+  const items = children.slice(start, start + size)
+  response.json({
+    items,
+    total: children.length,
+    page,
+    size,
+    relation: "image_records",
+    storage: STORAGE,
+  })
+}))
+
+// 主从表真实 CRUD：inspection_tasks -> image_records
+app.post("/api/v1/inspection-tasks/:task_id/image-records", upload.single('file'), asyncHandler(async (request, response) => {
+  const body = request.body && typeof request.body === 'object' ? { ...request.body } : {}
+  if (request.file) {
+    body["image_url"] = `/uploads/${request.file.filename}`
+  }
+  const task = await getTableRecord("inspection_tasks", request.params.task_id)
+  if (!task) {
+    return response
+      .status(404)
+      .json({ code: 'PARENT_NOT_FOUND', message: '父记录不存在' })
+  }
+  body.inspection_task_id = Number(request.params.task_id)
+  body.facility_point_id = task.facility_point_id
+  const record = await createTableRecord("image_records", body)
+  response.status(201).json({ ...record, success: true })
+}))
+
 // 多实体 CRUD：image_records
 app.get("/api/v1/image-records", asyncHandler(async (request, response) => {
   const page = Math.max(1, Number(request.query.page || 1))
@@ -474,16 +518,8 @@ app.delete("/api/v1/image-records/:record_id", asyncHandler(async (request, resp
 // BackendCoder 为契约里的每个业务动作生成独立端点；通用 CRUD 只是基础能力，
 // 绝不能替代抓取 / 改写 / 投递 / 对话等语义路由。
 // 契约业务动作：用户登出，客户端清除 token
-app.post("/api/v1/users/logout", asyncHandler(async (request, response) => {
-  const body = request.body && typeof request.body === 'object' ? { ...request.body } : {}
-
-  response.status(201).json({
-    success: true,
-    route: "POST /api/v1/users/logout",
-    description: "用户登出，客户端清除 token",
-    data: Object.assign({ id: `mock-${Date.now()}` }, body),
-    message: "用户登出，客户端清除 token（沙盒 Mock 响应）",
-  })
+app.post("/api/v1/users/logout", asyncHandler(async (_request, response) => {
+  response.json({ success: true, loggedOut: true, message: '已退出登录' })
 }))
 
 // 契约业务动作：重置用户密码（admin 或本人）
@@ -496,36 +532,6 @@ app.patch("/api/v1/users/:user_id/password", asyncHandler(async (request, respon
     description: "重置用户密码（admin 或本人）",
     data: Object.assign({ id: `mock-${Date.now()}` }, body),
     message: "重置用户密码（admin 或本人）（沙盒 Mock 响应）",
-  })
-}))
-
-// 契约业务动作：获取某任务下的影像记录列表
-app.get("/api/v1/inspection-tasks/:task_id/image-records", asyncHandler(async (request, response) => {
-  response.json({
-    success: true,
-    route: "GET /api/v1/inspection-tasks/:task_id/image-records",
-    description: "获取某任务下的影像记录列表",
-    data: [],
-    items: [],
-  })
-}))
-
-// 契约业务动作：上传影像记录到指定任务（负责人或 admin）
-app.post("/api/v1/inspection-tasks/:task_id/image-records", upload.single('file'), asyncHandler(async (request, response) => {
-  const body = request.body && typeof request.body === 'object' ? { ...request.body } : {}
-
-  response.status(201).json({
-    success: true,
-    route: "POST /api/v1/inspection-tasks/:task_id/image-records",
-    description: "上传影像记录到指定任务（负责人或 admin）",
-    data: Object.assign({ id: `mock-${Date.now()}` }, body, request.file
-      ? { upload: {
-          name: request.file.originalname,
-          path: `/uploads/${request.file.filename}`,
-          size: request.file.size,
-        } }
-      : {}),
-    message: "上传影像记录到指定任务（负责人或 admin）（沙盒 Mock 响应）",
   })
 }))
 

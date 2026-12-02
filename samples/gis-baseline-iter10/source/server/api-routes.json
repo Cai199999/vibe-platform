@@ -147,6 +147,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/inspection-tasks/:task_id/image-records",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/inspection-tasks/:task_id/image-records",
+      "source": "express.multi_entity"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/image-records",
       "source": "express.multi_entity"
     },
@@ -173,16 +183,6 @@
     {
       "method": "PATCH",
       "path": "/api/v1/users/:user_id/password",
-      "source": "express.contract"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/inspection-tasks/:task_id/image-records",
-      "source": "express.contract"
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1/inspection-tasks/:task_id/image-records",
       "source": "express.contract"
     },
     {
@@ -333,6 +333,36 @@
       "onDelete": "CASCADE",
       "childAlias": "uploader",
       "parentAlias": "user"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "facility_points",
+      "childTable": "inspection_tasks",
+      "foreignKey": "facility_point_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "facility_point",
+      "parentAlias": "facility_point"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "inspection_tasks",
+      "childTable": "image_records",
+      "foreignKey": "inspection_task_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "inspection_task",
+      "parentAlias": "inspection_task"
+    },
+    {
+      "type": "one_to_many",
+      "parentTable": "facility_points",
+      "childTable": "image_records",
+      "foreignKey": "facility_point_id",
+      "parentKey": "id",
+      "onDelete": "CASCADE",
+      "childAlias": "image_facility_point",
+      "parentAlias": "image_facility_point"
     }
   ]
 }

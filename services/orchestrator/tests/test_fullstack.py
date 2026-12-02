@@ -29,8 +29,13 @@ from ai_core.domain.architect import (
 )
 from ai_core.domain.fullstack import FullstackRunOptions, FullstackRunRequest
 from ai_core.fullstack.coders import (
+    DdlColumn,
+    DdlTable,
     GeneratedBundle,
+    _business_route_code,
     _infer_interaction_method,
+    _relation_entity_route_code,
+    _relation_route_target,
     check_orm_schema,
     collection_path,
     contract_database_engine,
@@ -427,6 +432,92 @@ class CoderTests(unittest.TestCase):
             ),
             "GET",
         )
+
+    def test_logout_route_is_real_not_mock(self) -> None:
+        code = _business_route_code(
+            ArchitectApiRoute(
+                method="POST",
+                path="/api/v1/users/logout",
+                description="用户登出，客户端清除 token",
+            )
+        )
+        self.assertIn("loggedOut: true", code)
+        self.assertNotIn("Mock 响应", code)
+
+    def test_relation_route_matches_non_core_parent(self) -> None:
+        relation = ArchitectTableRelation(
+            parent_table="inspection_tasks",
+            child_table="image_records",
+            foreign_key="inspection_task_id",
+            type="one_to_many",
+            parent_key="id",
+            alias="inspection_task",
+        )
+        target = _relation_route_target(
+            "/api/v1/inspection-tasks/{task_id}/image-records",
+            "GET",
+            DdlTable("facility_points", ()),
+            [relation],
+            parents=[
+                DdlTable("facility_points", ()),
+                DdlTable("inspection_tasks", ()),
+            ],
+        )
+        self.assertIsNotNone(target)
+        self.assertEqual(target[1], "inspection_task")
+        self.assertEqual(target[2], "task_id")
+
+    def test_relation_post_writes_upload_fields(self) -> None:
+        relation = ArchitectTableRelation(
+            parent_table="inspection_tasks",
+            child_table="image_records",
+            foreign_key="inspection_task_id",
+            type="one_to_many",
+            parent_key="id",
+            alias="inspection_task",
+        )
+        code = _relation_entity_route_code(
+            ArchitectApiRoute(
+                method="POST",
+                path="/api/v1/inspection-tasks/{task_id}/image-records",
+                request="multipart/form-data: file",
+                description="上传影像记录",
+            ),
+            (relation, "inspection_task", "task_id"),
+            {
+                "enabled": True,
+                "post_middleware": "upload.single('file'), ",
+                "body_patch": "",
+            },
+            child_table=DdlTable(
+                "image_records",
+                (
+                    DdlColumn("file_name", "TEXT"),
+                    DdlColumn("file_path", "TEXT"),
+                    DdlColumn("file_size", "INTEGER"),
+                ),
+            ),
+        )
+        self.assertIn("upload.single('file')", code)
+        self.assertIn("createRelatedRecord", code)
+        self.assertIn('body["file_name"]', code)
+        self.assertIn('body["file_path"]', code)
+        self.assertNotIn("Mock 响应", code)
+
+        url_code = _relation_entity_route_code(
+            ArchitectApiRoute(
+                method="POST",
+                path="/api/v1/inspection-tasks/{task_id}/image-records",
+                request="multipart/form-data: file",
+                description="上传影像记录",
+            ),
+            (relation, "inspection_task", "task_id"),
+            {"enabled": True, "post_middleware": "upload.single('file'), ", "body_patch": ""},
+            child_table=DdlTable(
+                "image_records", (DdlColumn("image_url", "TEXT"),)
+            ),
+        )
+        self.assertIn('body["image_url"]', url_code)
 
     def test_multi_table_ddl_selects_collection_business_table(self) -> None:
         """回归 500 Unknown column：多表 DDL 不能把 users 当业务表。

@@ -552,9 +552,10 @@ export async function updateRecord(id, input = {}) {
 // 主从表：子资源查询 / 创建（hasMany）
 // ------------------------------------------------------------
 function relationForAlias(alias) {
+  // 嵌套路由可能以非核心表为父（如 inspection_tasks -> image_records），
+  // 不能再要求 parentTable === TABLE。
   return RELATIONS.find(
-    (relation) =>
-      relation.parentTable === TABLE && relation.childAlias === String(alias),
+    (relation) => relation.childAlias === String(alias),
   )
 }
 

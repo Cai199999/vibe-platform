@@ -98,6 +98,11 @@ _FILE_SIZE_COLUMN = re.compile(
     r"(?:^|_)(?:file_?size|filesize)$" r"|^(?:resume|attachment)_(?:file_?size|size)$",
     re.IGNORECASE,
 )
+# 常见上传表直接存图片 URL（image_url / photo_url），没有 file_path 列。
+_FILE_URL_COLUMN = re.compile(
+    r"(?:^|_)(?:url|image_?url|photo_?url|avatar_?url|file_?url)$",
+    re.IGNORECASE,
+)
 
 _SQL_IDENTIFIER = re.compile(r"[^a-zA-Z0-9_]")
 _CREATE_TABLE = re.compile(
@@ -1341,6 +1346,20 @@ def _relation_payload(
 ) -> dict[str, Any]:
     alias = _relation_alias(relation, core_table)
     is_core_parent = relation.parent_table.lower() == core_table.lower()
+    is_core_child = relation.child_table.lower() == core_table.lower()
+    # 核心表不参与的两跳关系（如 inspection_tasks -> image_records）：
+    # 两侧统一用契约 alias，listRelatedRecords 才能按 alias 找到关系。
+    if not is_core_parent and not is_core_child:
+        return {
+            "type": relation.type,
+            "parentTable": relation.parent_table,
+            "childTable": relation.child_table,
+            "foreignKey": relation.foreign_key,
+            "parentKey": relation.parent_key or "id",
+            "onDelete": relation.on_delete,
+            "childAlias": alias,
+            "parentAlias": alias,
+        }
     return {
         "type": relation.type,
         "parentTable": relation.parent_table,
@@ -1354,6 +1373,32 @@ def _relation_payload(
             _singular_word(relation.parent_table) if is_core_parent else alias
         ),
     }
+
+
+def _merge_contract_relations(
+    contract: ArchitectContract,
+    base: Iterable[ArchitectTableRelation],
+) -> list[ArchitectTableRelation]:
+    """补齐契约里的全部关系，不只保留 core 为中心的一跳。"""
+    merged = list(base)
+    seen = {
+        (
+            relation.parent_table.lower(),
+            relation.child_table.lower(),
+            relation.foreign_key.lower(),
+        )
+        for relation in merged
+    }
+    for relation in contract.relations or []:
+        key = (
+            relation.parent_table.lower(),
+            relation.child_table.lower(),
+            relation.foreign_key.lower(),
+        )
+        if key not in seen:
+            merged.append(relation)
+            seen.add(key)
+    return merged
 
 
 def build_relation_schema(
@@ -1370,7 +1415,10 @@ def build_relation_schema(
         tables = [core]
     by_name = {table.name.lower(): table for table in tables}
     by_name.setdefault(core.name.lower(), core)
-    relations = resolve_contract_relations(contract, by_name.values(), core.name)
+    relations = _merge_contract_relations(
+        contract,
+        resolve_contract_relations(contract, by_name.values(), core.name),
+    )
 
     def payload_for(table: DdlTable) -> dict[str, Any]:
         is_core = table.name.lower() == core.name.lower()
@@ -2023,6 +2071,35 @@ def _pick_upload_column(columns: Iterable[str], pattern: re.Pattern[str]) -> str
     return None
 
 
+def _upload_fields_patch(table: DdlTable | None) -> str:
+    """子表上传时按子表真实文件列写回文件元数据。"""
+    if table is None:
+        return ""
+    columns = list(table.column_names)
+    file_name = _pick_upload_column(columns, _FILE_NAME_COLUMN)
+    file_path = _pick_upload_column(columns, _FILE_PATH_COLUMN) or (
+        _pick_upload_column(columns, _FILE_URL_COLUMN)
+    )
+    file_size = _pick_upload_column(columns, _FILE_SIZE_COLUMN)
+    if not any((file_name, file_path, file_size)):
+        return ""
+    lines = ["  if (request.file) {"]
+    if file_name:
+        lines.append(
+            f"    body[{json.dumps(file_name)}] = request.file.originalname"
+        )
+    if file_path:
+        lines.append(
+            "    body["
+            + json.dumps(file_path)
+            + "] = `/uploads/${request.file.filename}`"
+        )
+    if file_size:
+        lines.append(f"    body[{json.dumps(file_size)}] = request.file.size")
+    lines.append("  }")
+    return "\n".join(lines)
+
+
 def build_upload_support(
     contract: ArchitectContract, columns: Iterable[str]
 ) -> dict[str, Any]:
@@ -2140,6 +2217,16 @@ def _business_route_code(
     description = route.description or f"{label} 业务动作"
     label_js = json.dumps(label, ensure_ascii=False)
     description_js = json.dumps(description, ensure_ascii=False)
+    if method == "POST" and path.rstrip("/").endswith("/logout"):
+        # 登出是纯客户端清 token；生成真实端点，不再返回 Mock 记录。
+        return (
+            f"// 契约业务动作：{description}\n"
+            f"app.post({json.dumps(path, ensure_ascii=False)}, "
+            "asyncHandler(async (_request, response) => {\n"
+            "  response.json({ success: true, loggedOut: true,"
+            " message: '已退出登录' })\n"
+            "}))\n"
+        )
     upload_enabled = bool(
         upload
         and upload.get("enabled")
@@ -2635,19 +2722,24 @@ def _relation_route_target(
     method: str,
     core: DdlTable,
     relations: Iterable[ArchitectTableRelation],
+    *,
+    parents: Iterable[DdlTable] | None = None,
 ) -> tuple[ArchitectTableRelation, str, str] | None:
     segments = _api_segments(path)
     if len(segments) != 3 or not segments[1].startswith(("{", ":")):
         return None
-    if _singular_word(segments[0]) != _singular_word(core.name):
-        return None
     if method not in {"GET", "POST"}:
+        return None
+    parent_tables = list(parents) if parents is not None else [core]
+    parent_names = {_singular_word(table.name) for table in parent_tables}
+    route_parent = _singular_word(segments[0])
+    if route_parent not in parent_names:
         return None
     child = _singular_word(segments[2])
     for relation in relations:
-        if relation.parent_table.lower() != core.name.lower():
+        if _singular_word(relation.parent_table) != route_parent:
             continue
-        alias = _relation_alias(relation, core.name)
+        alias = _relation_alias(relation, relation.parent_table)
         if child in {
             _singular_word(alias),
             _singular_word(relation.child_table),
@@ -2733,6 +2825,8 @@ def _relation_entity_route_code(
     route: ArchitectApiRoute,
     target: tuple[ArchitectTableRelation, str, str],
     upload: dict[str, Any],
+    *,
+    child_table: DdlTable | None = None,
 ) -> str:
     relation, alias, param = target
     method = str(route.method).upper()
@@ -2756,12 +2850,23 @@ def _relation_entity_route_code(
         )
         middleware = ""
     else:
+        upload_enabled = bool(upload.get("enabled"))
+        body_patch = (
+            _upload_fields_patch(child_table)
+            or (
+                (upload or {}).get("body_patch", "")
+                if upload_enabled
+                else ""
+            )
+        )
         body = (
+            "  const body = request.body && typeof request.body === 'object'"
+            " ? { ...request.body } : {}\n"
+            f"{body_patch}\n"
             f"  const record = await createRelatedRecord(\n"
             f"    request.params.{param},\n"
             f"    {alias_js},\n"
-            "    request.body && typeof request.body === 'object'"
-            " ? request.body : {},\n"
+            "    body,\n"
             "  )\n"
             "  if (!record) {\n"
             "    return response\n"
@@ -2770,7 +2875,7 @@ def _relation_entity_route_code(
             "  }\n"
             "  response.status(201).json({ ...record, success: true })\n"
         )
-        middleware = upload["post_middleware"] if upload.get("enabled") else ""
+        middleware = upload["post_middleware"] if upload_enabled else ""
     return (
         f"// 主从表真实 CRUD：{relation.parent_table} -> {relation.child_table}\n"
         f"app.{method.lower()}({path_js}, {middleware}"
@@ -2840,7 +2945,9 @@ def generate_backend_bundle(
     entity = _entity_label(contract, table)
     # 主从表：只把“核心表作为父表”的一对多关系暴露为嵌套集合路由。
     # 核心表作为子表时，列表 / 详情通过 belongsTo include 带回父对象。
-    relations = _resolve_backend_relations(contract, core, dba_schema)
+    relations = _merge_contract_relations(
+        contract, _resolve_backend_relations(contract, core, dba_schema)
+    )
     all_tables = parse_ddl_tables(contract.database_ddl) or [core]
     auth = build_auth_support(contract, all_tables)
     relation_payloads = [_relation_payload(item, table) for item in relations]
@@ -2945,10 +3052,28 @@ def generate_backend_bundle(
                 snippet = _multi_entity_route_code(route, table_target, upload)
         if not snippet:
             relation_target = _relation_route_target(
-                str(route.path or ""), method, core, relations
+                str(route.path or ""),
+                method,
+                core,
+                relations,
+                parents=all_tables,
             )
             if relation_target is not None:
-                snippet = _relation_entity_route_code(route, relation_target, upload)
+                relation = relation_target[0]
+                child_table = next(
+                    (
+                        item
+                        for item in all_tables
+                        if item.name.lower() == relation.child_table.lower()
+                    ),
+                    None,
+                )
+                snippet = _relation_entity_route_code(
+                    route,
+                    relation_target,
+                    upload,
+                    child_table=child_table,
+                )
         if not snippet:
             continue
         multi_snippets.append(snippet)

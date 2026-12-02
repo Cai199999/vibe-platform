@@ -558,6 +558,36 @@ const RELATIONS = [
     "onDelete": "CASCADE",
     "childAlias": "uploader",
     "parentAlias": "user"
+  },
+  {
+    "type": "one_to_many",
+    "parentTable": "facility_points",
+    "childTable": "inspection_tasks",
+    "foreignKey": "facility_point_id",
+    "parentKey": "id",
+    "onDelete": "CASCADE",
+    "childAlias": "facility_point",
+    "parentAlias": "facility_point"
+  },
+  {
+    "type": "one_to_many",
+    "parentTable": "inspection_tasks",
+    "childTable": "image_records",
+    "foreignKey": "inspection_task_id",
+    "parentKey": "id",
+    "onDelete": "CASCADE",
+    "childAlias": "inspection_task",
+    "parentAlias": "inspection_task"
+  },
+  {
+    "type": "one_to_many",
+    "parentTable": "facility_points",
+    "childTable": "image_records",
+    "foreignKey": "facility_point_id",
+    "parentKey": "id",
+    "onDelete": "CASCADE",
+    "childAlias": "image_facility_point",
+    "parentAlias": "image_facility_point"
   }
 ]
 const MODEL_DEFS = [
@@ -1209,9 +1239,10 @@ export async function updateRecord(id, input = {}) {
 // 主从表：子资源查询 / 创建（hasMany）
 // ------------------------------------------------------------
 function relationForAlias(alias) {
+  // 嵌套路由可能以非核心表为父（如 inspection_tasks -> image_records），
+  // 不能再要求 parentTable === TABLE。
   return RELATIONS.find(
-    (relation) =>
-      relation.parentTable === TABLE && relation.childAlias === String(alias),
+    (relation) => relation.childAlias === String(alias),
   )
 }
 

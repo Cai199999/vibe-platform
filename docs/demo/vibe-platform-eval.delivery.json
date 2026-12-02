@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "receiptId": "ee5e159e-9817-41e2-b694-53d335685bd5",
+  "receiptId": "3815d0f7-9b45-47c6-8ff9-60fe5237655e",
   "status": "current",
   "command": "deliver",
   "type": "explainer",
   "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
   "output": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
   "specification": {
-    "sha256": "b125c92c8fc88db56fd9a09b1abb00f55fb7fdb9f56a77fc8a10bd63a2153089",
-    "bytes": 5820
+    "sha256": "8d44905609f5abab1ef3c65f7115ec19986938d50b927d6a7dd23c3f21e429d2",
+    "bytes": 5835
   },
   "artifact": {
-    "sha256": "30d73e6c997b495e463dbf648710529d1ea2f1d18dcc9c6cbf7df588d22c2024",
-    "bytes": 578316
+    "sha256": "1d40fbd6e3eca39c4bf9f9012e5b77921c3fa0500753503bcb446ac31b891a40",
+    "bytes": 578361
   },
   "explainer": {
-    "preparedSha256": "d2a55d6d710440c1117104bcf5a89f70937820bff27bfa223ade4618b27638d8",
+    "preparedSha256": "26b3ba4da786368ad6d809e207ead5519ccf32e637a9040f47b017ee043add3b",
     "dependencies": [
       {
         "kind": "diagram-spec",
