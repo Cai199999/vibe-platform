@@ -518,6 +518,48 @@ class VisualV0Tests(unittest.TestCase):
         self.assertNotIn("侧边导航", names)
         self.assertEqual(contract.component_interactions, [])
 
+    def test_upload_interaction_is_synthesized_for_upload_component(self) -> None:
+        """组件与 multipart 路由都在时，缺失的上传交互要确定性补上。"""
+        route = ArchitectApiRoute(
+            method="POST",
+            path="/api/v1/facilities/{facility_id}/images",
+            request="multipart/form-data: file",
+            description="上传设施影像",
+        )
+        draft = replace(
+            _existing_draft(),
+            visual_document={},
+            components=[
+                {
+                    "name": "ImageUpload",
+                    "role": "form",
+                    "description": "上传设施影像",
+                }
+            ],
+            api_routes=[route],
+            component_interactions=[],
+            frontend_routes=[
+                {"path": "/", "name": "总览", "description": "首页"}
+            ],
+        )
+        contract = assemble_contract(
+            contract_id="contract_upload_synth",
+            run_id="arc_upload_synth",
+            shape="full_stack_system",
+            confidence_score=0.9,
+            threshold=0.85,
+            source_hash="sha256:upload_synth",
+            draft=draft,
+            citations=[],
+            output_phase="FULL",
+            project_mode="NEW_PROJECT",
+        )
+        self.assertEqual(len(contract.component_interactions), 1)
+        interaction = contract.component_interactions[0]
+        self.assertEqual(interaction.component, "ImageUpload")
+        self.assertEqual(interaction.event, "change")
+        self.assertEqual(interaction.api_route, route.path)
+
     def test_solution_choice_is_written_into_contract_markdown(self) -> None:
         """用户选中的复用方案必须进入契约正文，供契约侧审计。"""
         contract = assemble_contract(

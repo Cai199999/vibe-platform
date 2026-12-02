@@ -548,6 +548,110 @@ def _is_business_component(node: dict[str, Any]) -> bool:
     return False
 
 
+_UPLOAD_MARKERS = (
+    "上传",
+    "upload",
+    "附件",
+    "影像",
+    "image",
+    "file",
+    "multipart",
+)
+_UPLOAD_COMPONENT_MARKERS = ("上传", "upload", "附件")
+
+
+def _looks_upload(text: str) -> bool:
+    value = str(text or "").casefold()
+    return any(marker in value for marker in _UPLOAD_MARKERS)
+
+
+def _is_upload_component(component: dict[str, Any]) -> bool:
+    """只有上传控件才补交互；ImageRecordTable 这类列表不能误判。"""
+    name = str(component.get("name") or "").casefold()
+    role = str(component.get("role") or "").casefold()
+    description = str(component.get("description") or "").casefold()
+    if role in {"upload", "file"}:
+        return True
+    if any(marker in name for marker in _UPLOAD_COMPONENT_MARKERS):
+        return True
+    return role in {"form", "button", "component"} and any(
+        marker in description for marker in _UPLOAD_COMPONENT_MARKERS
+    )
+
+
+def _synthesize_upload_interactions(
+    components: list[dict[str, Any]],
+    interactions: Any,
+    api_routes: Any,
+    *,
+    existing_source: bool = False,
+    shape: str = "",
+) -> list[Any]:
+    """上传组件缺少交互时，按契约里的 POST 上传路由确定性地补一条。
+
+    模型经常列出 ``ImageUpload`` 组件和 multipart 路由，却漏写
+    componentInteractions；补上后 Visual CodeGen 才会生成 UploadPanel。
+    """
+    result = list(interactions or [])
+    if existing_source or shape != "full_stack_system":
+        return result
+    upload_routes = [
+        route
+        for route in api_routes or []
+        if str(getattr(route, "method", "")).upper() == "POST"
+        and _looks_upload(
+            " ".join(
+                [
+                    str(getattr(route, "path", "")),
+                    str(getattr(route, "description", "")),
+                    str(getattr(route, "request", "")),
+                ]
+            )
+        )
+    ]
+    if not upload_routes:
+        return result
+    seen = {
+        str(getattr(item, "component", "") or "").strip()
+        for item in result
+    }
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        name = str(component.get("name") or "").strip()
+        if not name or name in seen:
+            continue
+        if not _is_upload_component(component):
+            continue
+        route = next(
+            (
+                item
+                for item in upload_routes
+                if _looks_upload(
+                    f"{getattr(item, 'path', '')} {getattr(item, 'description', '')}"
+                )
+                and any(
+                    marker in f"{name} {getattr(item, 'path', '')}".casefold()
+                    for marker in _UPLOAD_MARKERS
+                )
+            ),
+            upload_routes[0],
+        )
+        result.append(
+            ArchitectComponentInteraction(
+                component=name,
+                event="change",
+                api_route=str(getattr(route, "path", "")),
+                logic=(
+                    "选择文件后校验大小与格式，上传中显示进度；"
+                    "成功后刷新列表并提示；失败展示错误并允许重试。"
+                ),
+            )
+        )
+        seen.add(name)
+    return result
+
+
 def _filter_interactions_for_components(
     components: list[dict[str, Any]],
     interactions: Any,
@@ -767,7 +871,14 @@ def assemble_contract(
                     visual_payload = {}
                     rebuilt_for_codegen = True
     component_interactions = _filter_interactions_for_components(
-        components, draft.component_interactions
+        components,
+        _synthesize_upload_interactions(
+            components,
+            draft.component_interactions,
+            draft.api_routes,
+            existing_source=existing_source,
+            shape=shape,
+        ),
     )
     if (
         not existing_source
