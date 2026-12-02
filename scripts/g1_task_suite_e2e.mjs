@@ -256,6 +256,29 @@ async function driveV0(page, panel, task) {
   throw new Error('V0 阶段超过 12 轮仍未产出虚拟画布')
 }
 
+async function ensureArchitectPanel(page, panel) {
+  if (await panel.isVisible().catch(() => false)) return true
+  try {
+    await panel.waitFor({ state: 'visible', timeout: 60000 })
+    return true
+  } catch {
+    // 确认视觉后页面偶尔回到项目首页；顶部“下一步：构建全栈方案”
+    // 可以重新打开架构师面板，避免把 UI 过渡竞态误判成生成失败。
+    const next = page
+      .getByRole('button', { name: /下一步.*构建全栈方案/ })
+      .first()
+    if (await next.count().catch(() => 0)) {
+      await next.click().catch(() => {})
+    }
+    try {
+      await panel.waitFor({ state: 'visible', timeout: 60000 })
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
 async function runTask(browser, task) {
   const context = await browser.newContext({
     viewport: { width: 1600, height: 1000 },
@@ -387,7 +410,9 @@ async function runTask(browser, task) {
     await page.waitForURL(/\/workspace/, { timeout: 60000 })
 
     log(task.id, 'backend binding')
-    await panel.waitFor({ state: 'visible', timeout: 60000 })
+    if (!(await ensureArchitectPanel(page, panel))) {
+      throw new Error('架构师面板未重新打开（项目页可能回到演示项目）')
+    }
     await page.waitForTimeout(800)
     const bindingClarification = panel.locator('.architect-clarification')
     const bindingContract = panel.locator('.contract-viewer')
