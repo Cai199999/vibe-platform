@@ -24,32 +24,35 @@ async function readJson(response) {
   }
 }
 
-/**
- * GET /api/v1/admin/metrics
- */
-async function requestAdminJson(path, { token, role, signal } = {}) {
+/** 管理中台请求：GET / POST，统一错误归一化。 */
+async function requestAdminJson(
+  path,
+  { token, role, signal, method = 'GET', body } = {},
+) {
   const response = await fetch(path, {
-    method: 'GET',
+    method,
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${token ?? ''}`,
       'X-User-Role': role ?? '',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   })
 
-  const body = await readJson(response)
+  const data = await readJson(response)
   if (!response.ok) {
     throw new AdminApiError(
-      body?.message || `HTTP ${response.status} ${response.statusText || ''}`.trim(),
+      data?.message || `HTTP ${response.status} ${response.statusText || ''}`.trim(),
       {
         status: response.status,
-        code: body?.code,
-        requestId: body?.requestId,
+        code: data?.code,
+        requestId: data?.requestId,
       },
     )
   }
-  return body
+  return data
 }
 
 /**
@@ -111,4 +114,64 @@ export async function fetchAdminTestingReports({
     role,
     signal,
   })
+}
+
+/** GET /api/v1/admin/flywheel/summary —— 反馈 / 数据集 / 候选摘要。 */
+export async function fetchAdminFlywheelSummary({ token, role, signal } = {}) {
+  return requestAdminJson('/api/v1/admin/flywheel/summary', {
+    token,
+    role,
+    signal,
+  })
+}
+
+/** GET /api/v1/admin/flywheel/candidates —— 候选列表。 */
+export async function fetchAdminFlywheelCandidates({
+  token,
+  role,
+  signal,
+  status = '',
+  kind = '',
+  limit = 20,
+} = {}) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (status) query.set('status', status)
+  if (kind) query.set('kind', kind)
+  return requestAdminJson(
+    `/api/v1/admin/flywheel/candidates?${query.toString()}`,
+    { token, role, signal },
+  )
+}
+
+/** GET /api/v1/admin/flywheel/candidates/{id}/ledger —— 候选审计台账。 */
+export async function fetchAdminFlywheelLedger({
+  token,
+  role,
+  signal,
+  candidateId,
+  limit = 20,
+} = {}) {
+  return requestAdminJson(
+    `/api/v1/admin/flywheel/candidates/${encodeURIComponent(candidateId)}/ledger?limit=${limit}`,
+    { token, role, signal },
+  )
+}
+
+/**
+ * POST /api/v1/admin/flywheel/candidates/{id}/{action}
+ *
+ * action: approve / canary / canary-metrics / promote / rollback / reject
+ */
+export async function runAdminFlywheelAction({
+  token,
+  role,
+  signal,
+  candidateId,
+  action,
+  payload = {},
+} = {}) {
+  return requestAdminJson(
+    `/api/v1/admin/flywheel/candidates/${encodeURIComponent(candidateId)}/${action}`,
+    { token, role, signal, method: 'POST', body: payload },
+  )
 }

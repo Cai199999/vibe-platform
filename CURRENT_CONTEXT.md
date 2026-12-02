@@ -188,4 +188,6 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 ## 2026-12-02 · 基线样本修复 + 飞轮落地
 - platform_eval 基线从已丢失的 `samples/gis-baseline-iter6` 切到 **iter9**（config 与脚本默认值）；在 `samples/gis-baseline-iter9/source` 安装依赖 + `vite build`，生成 `dist/` 与 `public/vibe-source-map.json`，本地 dev server 冒烟 PASS（`reports/gis/smoke-20261202-084053.json`）。平台自评 **97.0 A**，delivery / traceability 均 100。
 - 飞轮 M4.1 + M4.3 落地：`ai_core/flywheel/`（反馈脱敏与租户隔离、数据集版本、五项闸门、候选状态机、审计台账）、API `/api/v1/internal/flywheel/*`；模拟用户 4 persona 确定性生成 + 可选 `llm_generator`。新增 20 项测试通过。
-- 边界：飞轮未接 BFF / Admin 看板，canary 百分比仅登记、无真实流量切分；`.git` 损坏引用仍未清理（需用户授权）。
+- BFF / Admin 接入：`FlywheelProxyService` + `FlywheelFeedbackController`（`POST /api/v1/flywheel/feedback`）+ `AdminFlywheelController`（摘要 / 候选 / 台账 / 审批 / 灰度 / 回填 / 全量 / 回滚 / 拒绝）；AdminPage 新增「评测飞轮」面板。BFF **54** 项、前端 **105** 项 + build 通过。
+- 真实 HTTP 冒烟（python-ai 容器，独立端口）：反馈脱敏、模拟数据集、注册→评测→审批→灰度→回填→全量，台账 6 条，summary `PROMOTED=1`，全部通过。
+- 边界：用户侧仍无 UI 反馈按钮；canary 百分比仅登记、无真实流量切分；`.git` 损坏引用仍未清理（需用户授权）。

@@ -2,11 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import AdminHeader from '../components/AdminHeader.jsx'
 import { useAuth } from '../auth/AuthContext.jsx'
 import {
+  fetchAdminFlywheelCandidates,
+  fetchAdminFlywheelLedger,
+  fetchAdminFlywheelSummary,
   fetchAdminFullstackMetrics,
   fetchAdminGateErrorStats,
   fetchAdminMetrics,
   fetchAdminTestingMetrics,
   fetchAdminTestingReports,
+  runAdminFlywheelAction,
 } from '../admin/adminClient.js'
 
 const REFRESH_MS = 30_000
@@ -593,6 +597,348 @@ function TestingPanel({ state }) {
   )
 }
 
+const FLYWHEEL_STATUS_LABEL = {
+  DRAFT: '草稿',
+  EVALUATED: '待审批',
+  APPROVED: '已审批',
+  CANARY: '灰度中',
+  PROMOTED: '已全量',
+  REJECTED: '已拒绝',
+  ROLLED_BACK: '已回滚',
+}
+
+function FlywheelPanel({ state, session, user, onRefresh }) {
+  const [busy, setBusy] = useState(null)
+  const [actionError, setActionError] = useState(null)
+  const [ledger, setLedger] = useState({
+    candidateId: '',
+    loading: false,
+    items: [],
+    error: null,
+  })
+
+  const summary = state?.summary
+  const candidates = state?.candidates || []
+  const actor = user?.name || 'admin'
+
+  const runAction = useCallback(
+    async (candidate, action, payload = {}) => {
+      setBusy({ candidateId: candidate.id, action })
+      setActionError(null)
+      try {
+        await runAdminFlywheelAction({
+          token: session?.token,
+          role: user?.role,
+          candidateId: candidate.id,
+          action,
+          payload,
+        })
+        onRefresh?.()
+      } catch (cause) {
+        setActionError({
+          candidateId: candidate.id,
+          message: cause?.message || '操作失败',
+          code: cause?.code,
+        })
+      } finally {
+        setBusy(null)
+      }
+    },
+    [onRefresh, session?.token, user?.role],
+  )
+
+  const toggleLedger = useCallback(
+    async (candidate) => {
+      if (ledger.candidateId === candidate.id) {
+        setLedger({ candidateId: '', loading: false, items: [], error: null })
+        return
+      }
+      setLedger({ candidateId: candidate.id, loading: true, items: [], error: null })
+      try {
+        const response = await fetchAdminFlywheelLedger({
+          token: session?.token,
+          role: user?.role,
+          candidateId: candidate.id,
+          limit: 20,
+        })
+        setLedger({
+          candidateId: candidate.id,
+          loading: false,
+          items: response?.data?.items || [],
+          error: null,
+        })
+      } catch (cause) {
+        setLedger({
+          candidateId: candidate.id,
+          loading: false,
+          items: [],
+          error: cause,
+        })
+      }
+    },
+    [ledger.candidateId, session?.token, user?.role],
+  )
+
+  if (!summary && state?.status === 'error') {
+    return (
+      <section className="admin-panel" data-admin-flywheel>
+        <div className="admin-panel-head">
+          <div>
+            <h2>评测飞轮</h2>
+            <p>反馈采集、数据集版本与候选审批 / 灰度 / 回滚。</p>
+          </div>
+        </div>
+        <p className="admin-panel-empty">
+          飞轮数据暂不可用：{state.error?.message || 'AI Core 未返回数据'}
+        </p>
+      </section>
+    )
+  }
+
+  const statusCounts = summary?.candidates?.byStatus || {}
+  const actionDisabled = (candidate) =>
+    busy?.candidateId === candidate.id && busy?.action
+
+  return (
+    <section className="admin-panel" data-admin-flywheel>
+      <div className="admin-panel-head">
+        <div>
+          <h2>评测飞轮</h2>
+          <p>
+            候选先评测、再人工审批，灰度指标越界自动回滚；本面板只做治理动作，
+            不注册候选。
+          </p>
+        </div>
+        <span className="admin-panel-meta">
+          {NUMBER.format(summary?.candidates?.total ?? 0)} 个候选
+        </span>
+      </div>
+
+      <div className="admin-testing-stats">
+        <article>
+          <span>用户反馈</span>
+          <strong>{NUMBER.format(summary?.feedback?.total ?? 0)}</strong>
+          <em>已脱敏入湖</em>
+        </article>
+        <article>
+          <span>数据集版本</span>
+          <strong>{NUMBER.format(summary?.datasets?.total ?? 0)}</strong>
+          <em>{summary?.datasets?.latest || '暂无版本'}</em>
+        </article>
+        <article>
+          <span>待审批 / 灰度中</span>
+          <strong>
+            {NUMBER.format(statusCounts.EVALUATED ?? 0)} /{' '}
+            {NUMBER.format(statusCounts.CANARY ?? 0)}
+          </strong>
+          <em>未训练模型</em>
+        </article>
+      </div>
+
+      {actionError && (
+        <p className="admin-inline-error" role="alert">
+          <strong>{actionError.code || '操作失败'}</strong>
+          <span>{actionError.message}</span>
+        </p>
+      )}
+
+      {candidates.length > 0 ? (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>候选</th>
+                <th>状态</th>
+                <th>闸门</th>
+                <th>质量 / 成本 / P95</th>
+                <th>动作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {candidates.map((candidate) => {
+                const metrics = candidate.candidateMetrics || {}
+                const gate = candidate.gate || {}
+                const disabled = Boolean(actionDisabled(candidate))
+                return (
+                  <tr key={candidate.id}>
+                    <td>
+                      <code>{candidate.kind}</code>
+                      <div className="admin-gate-meta">
+                        <strong>{candidate.version}</strong>
+                        <span>{candidate.createdBy || 'system'}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="admin-badge">
+                        {FLYWHEEL_STATUS_LABEL[candidate.status] || candidate.status}
+                      </span>
+                    </td>
+                    <td>
+                      {gate.passed ? (
+                        <span>通过</span>
+                      ) : (
+                        <span>未通过{gate.failed?.length ? `：${gate.failed.join('/')}` : ''}</span>
+                      )}
+                    </td>
+                    <td>
+                      {metrics.quality === undefined
+                        ? '—'
+                        : `${formatPercent(metrics.quality)} · ${formatCost(
+                            metrics.cost,
+                            'CNY',
+                          )} · ${Number(metrics.p95 ?? 0).toFixed(1)}s`}
+                    </td>
+                    <td>
+                      <div className="admin-page-actions">
+                        {candidate.status === 'EVALUATED' && (
+                          <button
+                            className="primary-button"
+                            type="button"
+                            disabled={disabled || !gate.passed}
+                            onClick={() =>
+                              runAction(candidate, 'approve', {
+                                approvedBy: actor,
+                                note: '管理台审批',
+                              })
+                            }
+                          >
+                            审批
+                          </button>
+                        )}
+                        {candidate.status === 'APPROVED' && (
+                          <button
+                            className="primary-button"
+                            type="button"
+                            disabled={disabled}
+                            onClick={() =>
+                              runAction(candidate, 'canary', { percent: 10, actor })
+                            }
+                          >
+                            灰度 10%
+                          </button>
+                        )}
+                        {candidate.status === 'CANARY' && (
+                          <>
+                            <button
+                              className="ghost-button"
+                              type="button"
+                              disabled={
+                                disabled ||
+                                !candidate.candidateMetrics ||
+                                Object.keys(candidate.candidateMetrics).length === 0
+                              }
+                              onClick={() =>
+                                runAction(candidate, 'canary-metrics', {
+                                  metrics: candidate.candidateMetrics || {},
+                                  actor,
+                                })
+                              }
+                            >
+                              回填指标
+                            </button>
+                            <button
+                              className="primary-button"
+                              type="button"
+                              disabled={disabled || !gate.passed}
+                              onClick={() => runAction(candidate, 'promote', { actor })}
+                            >
+                              全量
+                            </button>
+                          </>
+                        )}
+                        {(candidate.status === 'CANARY' ||
+                          candidate.status === 'PROMOTED') && (
+                          <button
+                            className="ghost-button is-danger"
+                            type="button"
+                            disabled={disabled}
+                            onClick={() =>
+                              runAction(candidate, 'rollback', {
+                                actor,
+                                reason: '管理台人工回滚',
+                              })
+                            }
+                          >
+                            回滚
+                          </button>
+                        )}
+                        {(candidate.status === 'DRAFT' ||
+                          candidate.status === 'EVALUATED' ||
+                          candidate.status === 'APPROVED') && (
+                          <button
+                            className="ghost-button"
+                            type="button"
+                            disabled={disabled}
+                            onClick={() =>
+                              runAction(candidate, 'reject', {
+                                actor,
+                                reason: '管理台拒绝',
+                              })
+                            }
+                          >
+                            拒绝
+                          </button>
+                        )}
+                        <button
+                          className="ghost-button"
+                          type="button"
+                          onClick={() => toggleLedger(candidate)}
+                        >
+                          {ledger.candidateId === candidate.id ? '收起台账' : '台账'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="admin-panel-empty">
+          暂无候选；通过 `/api/v1/internal/flywheel/candidates` 注册并评测后出现。
+        </p>
+      )}
+
+      {ledger.candidateId && (
+        <div className="admin-gate-list-wrap">
+          {ledger.loading && <p className="admin-panel-empty">台账加载中…</p>}
+          {ledger.error && (
+            <p className="admin-panel-empty">
+              台账加载失败：{ledger.error.message}
+            </p>
+          )}
+          {!ledger.loading && !ledger.error && (
+            <ul className="admin-gate-list">
+              {ledger.items.map((event) => (
+                <li key={event.id}>
+                  <div className="admin-gate-main">
+                    <code>{event.type}</code>
+                    <span>
+                      {event.fromStatus || '—'} → {event.toStatus || '—'}
+                    </span>
+                  </div>
+                  <div className="admin-gate-meta">
+                    <strong>{event.actor}</strong>
+                    <span>{formatTime(event.at)}</span>
+                  </div>
+                </li>
+              ))}
+              {ledger.items.length === 0 && (
+                <li>
+                  <div className="admin-gate-main">
+                    <span>暂无台账记录</span>
+                  </div>
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function AdminPage() {
   const { session, user } = useAuth()
   const abortRef = useRef(null)
@@ -619,6 +965,12 @@ export default function AdminPage() {
     reports: [],
     error: null,
   })
+  const [flywheel, setFlywheel] = useState({
+    status: 'loading',
+    summary: null,
+    candidates: [],
+    error: null,
+  })
 
   const load = useCallback(
     async ({ silent = false } = {}) => {
@@ -641,6 +993,8 @@ export default function AdminPage() {
           gateResult,
           testingMetricsResult,
           testingReportsResult,
+          flywheelSummaryResult,
+          flywheelCandidatesResult,
         ] = await Promise.allSettled([
           fetchAdminMetrics({
             token: session?.token,
@@ -668,6 +1022,17 @@ export default function AdminPage() {
             role: user?.role,
             signal: controller.signal,
             limit: 5,
+          }),
+          fetchAdminFlywheelSummary({
+            token: session?.token,
+            role: user?.role,
+            signal: controller.signal,
+          }),
+          fetchAdminFlywheelCandidates({
+            token: session?.token,
+            role: user?.role,
+            signal: controller.signal,
+            limit: 20,
           }),
         ])
         if (controller.signal.aborted) return
@@ -725,6 +1090,34 @@ export default function AdminPage() {
             metrics: null,
             reports: [],
             error: testingMetricsResult.reason,
+          })
+        }
+
+        if (
+          flywheelSummaryResult.status === 'fulfilled' ||
+          flywheelCandidatesResult.status === 'fulfilled'
+        ) {
+          setFlywheel({
+            status: 'ready',
+            summary:
+              flywheelSummaryResult.status === 'fulfilled'
+                ? flywheelSummaryResult.value?.data ?? null
+                : null,
+            candidates:
+              flywheelCandidatesResult.status === 'fulfilled'
+                ? flywheelCandidatesResult.value?.data?.items ?? []
+                : [],
+            error:
+              flywheelSummaryResult.status === 'rejected'
+                ? flywheelSummaryResult.reason
+                : null,
+          })
+        } else {
+          setFlywheel({
+            status: 'error',
+            summary: null,
+            candidates: [],
+            error: flywheelSummaryResult.reason,
           })
         }
 
@@ -885,6 +1278,12 @@ export default function AdminPage() {
 
             <GateErrorPanel state={gateErrors} />
             <TestingPanel state={testing} />
+            <FlywheelPanel
+              state={flywheel}
+              session={session}
+              user={user}
+              onRefresh={() => load({ silent: true })}
+            />
 
             <section className="admin-panel admin-chart-panel" aria-labelledby="agent-distribution-title">
               <div className="admin-panel-head">

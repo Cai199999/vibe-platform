@@ -2,6 +2,8 @@ package com.vibeplatform.bff.admin;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.vibeplatform.bff.flywheel.FlywheelActionException;
+import com.vibeplatform.bff.flywheel.FlywheelUnavailableException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -98,6 +100,38 @@ public class AdminExceptionHandler {
         body.put("message", "AI Core 测试指标暂不可用，请稍后重试");
         body.put("requestId", requestId);
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+    }
+
+    @ExceptionHandler(FlywheelUnavailableException.class)
+    public ResponseEntity<ObjectNode> handleFlywheelUnavailable(
+            FlywheelUnavailableException ex,
+            HttpServletRequest request
+    ) {
+        String requestId = resolveRequestId(request);
+        log.warn("flywheel unavailable path={} requestId={}: {}",
+                request.getRequestURI(), requestId, ex.getMessage());
+
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("code", "AI_CORE_FLYWHEEL_UNAVAILABLE");
+        body.put("message", "AI Core 评测飞轮暂不可用，请稍后重试");
+        body.put("requestId", requestId);
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+    }
+
+    @ExceptionHandler(FlywheelActionException.class)
+    public ResponseEntity<ObjectNode> handleFlywheelAction(
+            FlywheelActionException ex,
+            HttpServletRequest request
+    ) {
+        String requestId = resolveRequestId(request);
+        log.warn("flywheel action rejected path={} requestId={} code={}: {}",
+                request.getRequestURI(), requestId, ex.code(), ex.getMessage());
+
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("code", ex.code());
+        body.put("message", ex.getMessage());
+        body.put("requestId", requestId);
+        return ResponseEntity.status(ex.status()).body(body);
     }
 
     private String resolveRequestId(HttpServletRequest request) {
