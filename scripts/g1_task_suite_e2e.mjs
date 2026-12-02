@@ -57,6 +57,11 @@ const AI_BASE = (process.env.G1_AI_URL || 'http://127.0.0.1:8100').replace(
   '',
 )
 const RUN_TIMEOUT_MS = Number(process.env.G1_TASK_TIMEOUT_MS || 8 * 60 * 1000)
+// 第二阶段契约可能因模型延迟超过 3 分钟；默认给 5 分钟，仍受单任务总超时约束。
+const CONTRACT_WAIT_MS = Number(
+  process.env.G1_CONTRACT_WAIT_MS || 5 * 60 * 1000,
+)
+const CONTRACT_WAIT_ROUNDS = Math.max(1, Math.ceil(CONTRACT_WAIT_MS / 2000))
 const RUN_STAMP = new Date()
   .toISOString()
   .replace(/[:.]/g, '-')
@@ -389,7 +394,7 @@ async function runTask(browser, task) {
     await bindingClarification
       .or(bindingContract)
       .first()
-      .waitFor({ state: 'visible', timeout: 180000 })
+      .waitFor({ state: 'visible', timeout: CONTRACT_WAIT_MS })
     const bindingContractVisible = await bindingContract
       .isVisible()
       .catch(() => false)
@@ -401,7 +406,7 @@ async function runTask(browser, task) {
     }
 
     let contractReady = false
-    for (let round = 0; round < 90; round += 1) {
+    for (let round = 0; round < CONTRACT_WAIT_ROUNDS; round += 1) {
       if (
         await panel
           .locator('.contract-viewer')
