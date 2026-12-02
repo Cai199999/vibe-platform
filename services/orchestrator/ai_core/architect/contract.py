@@ -530,6 +530,9 @@ def _normalize_route_path(path: str) -> str:
     return "/" if text in {"", "/"} else text.rstrip("/")
 
 
+_SUMMARY_VISUAL_ROLES = {"summary"}
+
+
 def _is_business_component(node: dict[str, Any]) -> bool:
     name = str(node.get("name") or "").strip()
     if not name or name in _GENERIC_VISUAL_NAMES:
@@ -537,10 +540,29 @@ def _is_business_component(node: dict[str, Any]) -> bool:
     node_type = str(node.get("type") or "")
     if node_type in _VISUAL_COMPONENT_TYPES:
         return True
+    semantics = node.get("semantics") or {}
+    if str(semantics.get("role") or "").lower() in _SUMMARY_VISUAL_ROLES:
+        return True
     if node_type == "button":
-        semantics = node.get("semantics") or {}
         return str(semantics.get("importance") or "") == "core"
     return False
+
+
+def _filter_interactions_for_components(
+    components: list[dict[str, Any]],
+    interactions: Any,
+) -> list[Any]:
+    """丢弃引用不存在组件的交互，避免契约声明画布/源码里没有的组件。"""
+    names = {
+        str(item.get("name") or "")
+        for item in components
+        if isinstance(item, dict)
+    }
+    return [
+        item
+        for item in interactions or []
+        if str(getattr(item, "component", "") or "").strip() in names
+    ]
 
 
 def _frontend_routes_from_visual(
@@ -744,6 +766,9 @@ def assemble_contract(
                 if forbidden:
                     visual_payload = {}
                     rebuilt_for_codegen = True
+    component_interactions = _filter_interactions_for_components(
+        components, draft.component_interactions
+    )
     if (
         not existing_source
         and not backend_binding
@@ -794,7 +819,7 @@ def assemble_contract(
         api_routes=draft.api_routes,
         database_ddl=draft.database_ddl,
         relations=relations,
-        component_interactions=draft.component_interactions,
+        component_interactions=component_interactions,
         frontend_routes=frontend_routes,
         page_layout=draft.page_layout,
         components=components,

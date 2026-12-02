@@ -13,6 +13,7 @@ from ai_core.architect.contract import (
 )
 from ai_core.domain.architect import (
     ArchitectApiRoute,
+    ArchitectComponentInteraction,
     ArchitectTableRelation,
 )
 from ai_core.domain.project_mode import (
@@ -469,6 +470,53 @@ class VisualV0Tests(unittest.TestCase):
             {item["name"] for item in contract.components},
             {"设施表单", "设施列表"},
         )
+
+    def test_backend_binding_restores_summary_and_interaction_components(
+        self,
+    ) -> None:
+        """摘要区块和交互引用的组件都必须进入最终契约。"""
+        visual = build_visual_document_from_contract(
+            title="巡检平台",
+            page_layout=[{"region": "main", "title": "主内容区"}],
+            components=[
+                {"name": "设施表单", "role": "form", "description": "新增设施"},
+                {"name": "数据概览", "role": "summary", "description": "指标概览"},
+            ],
+            frontend_routes=[{"path": "/", "name": "总览", "description": "首页"}],
+        )
+        draft = replace(
+            _existing_draft(),
+            visual_document={},
+            frontend_routes=[{"path": "/", "name": "总览", "description": "首页"}],
+            components=[
+                {"name": "设施表单", "role": "form", "description": "新增设施"}
+            ],
+            component_interactions=[
+                ArchitectComponentInteraction(
+                    component="侧边导航",
+                    event="click",
+                    api_route="",
+                    logic="切换路由并高亮当前项",
+                )
+            ],
+        )
+        contract = assemble_contract(
+            contract_id="contract_bind_summary",
+            run_id="arc_bind_summary",
+            shape="full_stack_system",
+            confidence_score=0.9,
+            threshold=0.85,
+            source_hash="sha256:bind_summary",
+            draft=draft,
+            citations=[],
+            output_phase="BACKEND_BINDING",
+            frozen_visual_document=visual,
+        )
+        names = {item["name"] for item in contract.components}
+        self.assertIn("数据概览", names)
+        # 画布/源码里不存在的组件不能被交互引用，宁可丢弃交互。
+        self.assertNotIn("侧边导航", names)
+        self.assertEqual(contract.component_interactions, [])
 
     def test_solution_choice_is_written_into_contract_markdown(self) -> None:
         """用户选中的复用方案必须进入契约正文，供契约侧审计。"""
