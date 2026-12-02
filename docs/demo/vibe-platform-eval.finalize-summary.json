@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-    "sha256": "7b2f31a1b994fdef7b4dbf0473edf39ee468b955d869badb241dcf6bc670e504",
-    "bytes": 5849
+    "sha256": "34cf3ebfe79b80934a94e6327d3fe3f0ca8c119d6b89da2cbe6c1dc4695f867e",
+    "bytes": 5867
   },
   "artifact": {
     "path": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
-    "sha256": "5c3a1cb608c5f45dce9ebf9e40e59e9f57ec57352c54f78945973cb1d6a83676",
-    "bytes": 578403
+    "sha256": "b38ef704e0c47a4afceaaac2c5c6a7d7da7e5536383d25caf210324abfa49636",
+    "bytes": 579789
   },
   "gates": {
     "validate": "pass",
@@ -21,28 +21,40 @@
     "check": "pass",
     "browser-check": "not-run"
   },
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "code": "explainer/writing-sentence-length",
+      "severity": "warning",
+      "message": "Sentence has 52 reading units, above the configured zh limit of 50.",
+      "subject": {
+        "input": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
+        "line": 37,
+        "component": "prose",
+        "panelId": "artifacts"
+      },
+      "evidence": {
+        "reason": "Sentence has 52 reading units, above the configured zh limit of 50.",
+        "example": "先查缓存。未命中时再查数据库。 / Check the cache first. Query the database on a miss.",
+        "rule": "sentence-length",
+        "units": 52,
+        "limit": 50
+      },
+      "supportedFixes": [
+        "Split at a logical action or condition boundary while preserving qualifications and causal links."
+      ]
+    }
+  ],
   "diagnosticSummary": {
-    "total": 0,
-    "shown": 0,
+    "total": 1,
+    "shown": 1,
     "truncated": false
   },
   "evidence": {
     "receipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize.json",
     "summaryReceipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize-summary.json"
   },
-  "update": {
-    "status": "current",
-    "installedVersion": "3.2.0",
-    "availableVersion": "3.2.0",
-    "releaseNotes": null,
-    "checkedAt": "2026-11-21T01:50:04.739Z",
-    "source": "cache",
-    "noticeRequired": false,
-    "noticeText": null
-  },
   "visualReview": "not-requested",
-  "durationMs": 2117,
+  "durationMs": 2085,
   "browserCheck": {
     "requested": false,
     "ran": false
