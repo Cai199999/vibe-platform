@@ -4685,10 +4685,13 @@ _CREATE_HINTS = (
     "创建",
     "保存",
     "添加",
+    "上传",
     "create",
     "submit",
     "save",
     "add",
+    "upload",
+    "multipart",
     "post",
 )
 

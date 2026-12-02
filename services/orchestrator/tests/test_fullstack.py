@@ -30,6 +30,7 @@ from ai_core.domain.architect import (
 from ai_core.domain.fullstack import FullstackRunOptions, FullstackRunRequest
 from ai_core.fullstack.coders import (
     GeneratedBundle,
+    _infer_interaction_method,
     check_orm_schema,
     collection_path,
     contract_database_engine,
@@ -407,6 +408,25 @@ class CoderTests(unittest.TestCase):
         self.assertEqual(defs["payload"], "TEXT")
         # 契约没有 id 时自动补 SQLite 自增主键。
         self.assertEqual(extract_column_defs("CREATE TABLE t (title TEXT)")[0][0], "id")
+
+    def test_upload_change_infers_post_not_get(self) -> None:
+        """上传类 change 不能被 event=change 误判成 GET，否则前端声明与后端不符。"""
+        self.assertEqual(
+            _infer_interaction_method(
+                "change",
+                "选择文件后校验大小与格式，上传中显示进度",
+                "/api/v1/facilities/{facility_id}/facility-images",
+            ),
+            "POST",
+        )
+        self.assertEqual(
+            _infer_interaction_method(
+                "change",
+                "筛选条件变化后防抖 300ms 请求",
+                "/api/v1/facilities",
+            ),
+            "GET",
+        )
 
     def test_multi_table_ddl_selects_collection_business_table(self) -> None:
         """回归 500 Unknown column：多表 DDL 不能把 users 当业务表。
