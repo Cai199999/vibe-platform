@@ -440,26 +440,15 @@ app.delete("/api/v1/inspection-tasks/:task_id", asyncHandler(async (request, res
 app.get("/api/v1/inspection-tasks/:task_id/image-records", asyncHandler(async (request, response) => {
   const page = Math.max(1, Number(request.query.page || 1))
   const size = Math.min(100, Math.max(1, Number(request.query.size || 20)))
-  const task = await getTableRecord("inspection_tasks", request.params.task_id)
-  if (!task) {
+  const result = await listRelatedRecords(
+    request.params.task_id, "inspection_tasks", { page, size }
+  )
+  if (!result) {
     return response
       .status(404)
       .json({ code: 'PARENT_NOT_FOUND', message: '父记录不存在' })
   }
-  const allChildren = await listTableRecords("image_records", { page: 1, size: 10000 })
-  const children = allChildren.items.filter(
-    (item) => item.inspection_task_id === Number(request.params.task_id)
-  )
-  const start = (page - 1) * size
-  const items = children.slice(start, start + size)
-  response.json({
-    items,
-    total: children.length,
-    page,
-    size,
-    relation: "image_records",
-    storage: STORAGE,
-  })
+  response.json({ ...result, relation: "inspection_tasks" })
 }))
 
 // 主从表真实 CRUD：inspection_tasks -> image_records
@@ -468,15 +457,16 @@ app.post("/api/v1/inspection-tasks/:task_id/image-records", upload.single('file'
   if (request.file) {
     body["image_url"] = `/uploads/${request.file.filename}`
   }
-  const task = await getTableRecord("inspection_tasks", request.params.task_id)
-  if (!task) {
+  const record = await createRelatedRecord(
+    request.params.task_id,
+    "inspection_tasks",
+    body,
+  )
+  if (!record) {
     return response
       .status(404)
       .json({ code: 'PARENT_NOT_FOUND', message: '父记录不存在' })
   }
-  body.inspection_task_id = Number(request.params.task_id)
-  body.facility_point_id = task.facility_point_id
-  const record = await createTableRecord("image_records", body)
   response.status(201).json({ ...record, success: true })
 }))
 
@@ -523,27 +513,33 @@ app.post("/api/v1/users/logout", asyncHandler(async (_request, response) => {
 }))
 
 // 契约业务动作：重置用户密码（admin 或本人）
-app.patch("/api/v1/users/:user_id/password", asyncHandler(async (request, response) => {
-  const body = request.body && typeof request.body === 'object' ? { ...request.body } : {}
-
-  response.status(200).json({
-    success: true,
-    route: "PATCH /api/v1/users/:user_id/password",
-    description: "重置用户密码（admin 或本人）",
-    data: Object.assign({ id: `mock-${Date.now()}` }, body),
-    message: "重置用户密码（admin 或本人）（沙盒 Mock 响应）",
-  })
+app.patch("/api/v1/users/:user_id/password", authenticate, asyncHandler(async (request, response) => {
+  const body = request.body && typeof request.body === 'object' ? request.body : {}
+  const nextPassword = String(body.newPassword || body.password || '')
+  if (nextPassword.length < 6) {
+    return response.status(400).json({ code: 'WEAK_PASSWORD', message: '密码至少 6 位' })
+  }
+  const { hashPassword } = await import('./security.js')
+  const passwordHash = await hashPassword(nextPassword)
+  const record = await updateTableRecord('users', request.params.user_id, { password_hash: passwordHash })
+  if (!record) {
+    return response.status(404).json({ code: 'USER_NOT_FOUND', message: '用户不存在' })
+  }
+  response.json({ success: true })
 }))
 
 // 契约业务动作：仪表盘聚合数据：点位数、本月新增工单数、工单完成率
-app.get("/api/dashboard/summary", asyncHandler(async (request, response) => {
-  response.json({
-    success: true,
-    route: "GET /api/dashboard/summary",
-    description: "仪表盘聚合数据：点位数、本月新增工单数、工单完成率",
-    data: [],
-    items: [],
-  })
+app.get("/api/dashboard/summary", asyncHandler(async (_request, response) => {
+  const summary = {}
+  for (const table of ["facility_points", "inspection_tasks", "image_records"]) {
+    try {
+      const result = await listTableRecords(table, { page: 1, size: 1 })
+      summary[table] = Number(result.total || 0)
+    } catch (_error) {
+      summary[table] = null
+    }
+  }
+  response.json({ success: true, summary, data: summary })
 }))
 
 

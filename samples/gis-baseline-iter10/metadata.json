@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-02T15:04:39+0800",
+  "generatedAt": "2026-12-02T15:21:58+0800",
   "baseUrl": "http://127.0.0.1:8080",
   "goal": "做一个可上线的 GIS 任务管理平台，面向城市设施巡检团队。核心功能：1) 地图总览，支持底图 / 设施点 / 巡检路线图层切换；2) 设施点位管理，支持增删改查、按类型与状态筛选；3) 空间查询，支持按当前位置或框选范围查询附近设施；4) 巡检任务工单，支持创建、指派、状态流转（待处理 / 进行中 / 已完成）和逾期标记；5) 影像上传与记录关联到设施；6) 登录与角色权限（管理员 / 巡检员）。要求使用真实数据库持久化、真实地图数据，交付可 Docker 部署的 Web 应用。",
-  "projectId": "prj_gis_resume_c94fe5d8cc",
+  "projectId": "prj_gis_resume_11cd76d13d",
   "projectName": "GIS 任务管理平台",
   "qualityTier": "L3_PRODUCTION",
   "llmProvider": "deepseek",
@@ -49,11 +49,11 @@
   },
   "v0RunId": "arc_gis_v0_c4e8f191b5",
   "backendRunId": "arc_gis_be_59469e8b73",
-  "fullstackRunId": "fsk_gis_8ced018260",
+  "fullstackRunId": "fsk_gis_300d279ad0",
   "contractId": "ctr_3b7a7e492953483d93ee",
   "visualContentHash": "sha256:a8c1983e98f13b1944647645127a2a3ca96ac9c792b461113504a652c1f5b3b4",
-  "sandboxId": "sbx_4e3a5179aa764cf6a643",
-  "previewUrl": "http://127.0.0.1:35525",
+  "sandboxId": "sbx_13378527f5c54729b82f",
+  "previewUrl": "http://127.0.0.1:60233",
   "collectionPath": "/api/v1/users",
   "databaseEngine": "mysql",
   "orm": "sequelize",
@@ -77,7 +77,7 @@
     "visualNodes": 207
   },
   "sourceDir": "/home/admin1/Workspace/vibe-platform/samples/gis-baseline-iter10/source",
-  "elapsedSeconds": 222.1,
+  "elapsedSeconds": 188.0,
   "events": {
     "counts": {
       "fullstack.started": 1,

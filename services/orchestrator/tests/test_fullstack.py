@@ -444,6 +444,39 @@ class CoderTests(unittest.TestCase):
         self.assertIn("loggedOut: true", code)
         self.assertNotIn("Mock 响应", code)
 
+    def test_password_and_dashboard_routes_are_real(self) -> None:
+        password = _business_route_code(
+            ArchitectApiRoute(
+                method="PATCH",
+                path="/api/v1/users/{user_id}/password",
+                description="重置用户密码",
+            ),
+            auth_enabled=True,
+        )
+        self.assertIn("hashPassword", password)
+        self.assertIn("updateTableRecord('users'", password)
+        self.assertIn("authenticate", password)
+        self.assertNotIn("Mock 响应", password)
+
+        dashboard = _business_route_code(
+            ArchitectApiRoute(
+                method="GET",
+                path="/api/dashboard/summary",
+                description="仪表盘聚合数据",
+            ),
+            tables=[
+                DdlTable("facility_points", (DdlColumn("name", "TEXT"),)),
+                DdlTable("inspection_tasks", (DdlColumn("status", "TEXT"),)),
+                DdlTable(
+                    "users", (DdlColumn("password_hash", "TEXT"),)
+                ),
+            ],
+        )
+        self.assertIn("listTableRecords(table", dashboard)
+        self.assertIn("facility_points", dashboard)
+        self.assertNotIn("users", dashboard)
+        self.assertNotIn("Mock 响应", dashboard)
+
     def test_relation_route_matches_non_core_parent(self) -> None:
         relation = ArchitectTableRelation(
             parent_table="inspection_tasks",

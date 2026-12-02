@@ -2204,7 +2204,11 @@ def build_upload_support(
 
 
 def _business_route_code(
-    route: ArchitectApiRoute, upload: dict[str, Any] | None = None
+    route: ArchitectApiRoute,
+    upload: dict[str, Any] | None = None,
+    *,
+    tables: Iterable[DdlTable] | None = None,
+    auth_enabled: bool = False,
 ) -> str:
     """为一个契约业务动作生成独立 Express 路由 + 确定性 Mock 处理逻辑。
 
@@ -2227,6 +2231,69 @@ def _business_route_code(
             " message: '已退出登录' })\n"
             "}))\n"
         )
+    if (
+        method in {"PATCH", "PUT"}
+        and "/users/" in path
+        and path.rstrip("/").endswith("/password")
+    ):
+        match = re.search(r":([A-Za-z_][A-Za-z0-9_]*)/password$", path)
+        param = match.group(1) if match else "user_id"
+        middleware = "authenticate, " if auth_enabled else ""
+        return (
+            f"// 契约业务动作：{description}\n"
+            f"app.{method.lower()}({json.dumps(path, ensure_ascii=False)}, "
+            f"{middleware}asyncHandler(async (request, response) => {{\n"
+            "  const body = request.body && typeof request.body === 'object'"
+            " ? request.body : {}\n"
+            "  const nextPassword = String(body.newPassword || body.password || '')\n"
+            "  if (nextPassword.length < 6) {\n"
+            "    return response.status(400).json({"
+            " code: 'WEAK_PASSWORD', message: '密码至少 6 位' })\n"
+            "  }\n"
+            "  const { hashPassword } = await import('./security.js')\n"
+            "  const passwordHash = await hashPassword(nextPassword)\n"
+            f"  const record = await updateTableRecord('users',"
+            f" request.params.{param}, {{ password_hash: passwordHash }})\n"
+            "  if (!record) {\n"
+            "    return response.status(404).json({"
+            " code: 'USER_NOT_FOUND', message: '用户不存在' })\n"
+            "  }\n"
+            "  response.json({ success: true })\n"
+            "}))\n"
+        )
+    if (
+        method == "GET"
+        and "dashboard" in path.lower()
+        and path.rstrip("/").endswith("/summary")
+    ):
+        summary_tables = [
+            table.name
+            for table in tables or []
+            if not _is_system_table(table.name)
+            and not any(
+                marker in column.name.lower()
+                for column in table.columns
+                for marker in _SENSITIVE_COLUMN_MARKERS
+            )
+        ]
+        if summary_tables:
+            return (
+                f"// 契约业务动作：{description}\n"
+                f"app.get({json.dumps(path, ensure_ascii=False)}, "
+                "asyncHandler(async (_request, response) => {\n"
+                "  const summary = {}\n"
+                f"  for (const table of {json.dumps(summary_tables)}) {{\n"
+                "    try {\n"
+                "      const result = await listTableRecords(table,"
+                " { page: 1, size: 1 })\n"
+                "      summary[table] = Number(result.total || 0)\n"
+                "    } catch (_error) {\n"
+                "      summary[table] = null\n"
+                "    }\n"
+                "  }\n"
+                "  response.json({ success: true, summary, data: summary })\n"
+                "}))\n"
+            )
     upload_enabled = bool(
         upload
         and upload.get("enabled")
@@ -3087,7 +3154,14 @@ def generate_backend_bundle(
         key = (method, path)
         if key in registered_keys:
             continue
-        business_snippets.append(_business_route_code(route, upload))
+        business_snippets.append(
+            _business_route_code(
+                route,
+                upload,
+                tables=all_tables,
+                auth_enabled=bool(auth.get("enabled")),
+            )
+        )
         registered.append((method, path, "express.contract"))
         registered_keys.add(key)
     server_code = server_code.replace(

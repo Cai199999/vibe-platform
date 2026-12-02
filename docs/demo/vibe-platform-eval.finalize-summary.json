@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "/home/admin1/Workspace/vibe-platform/.archify/explainer-platform-eval-20261202-091742/candidate.archify.md",
-    "sha256": "8d44905609f5abab1ef3c65f7115ec19986938d50b927d6a7dd23c3f21e429d2",
-    "bytes": 5835
+    "sha256": "be525edc4a0eaaa725f5e29b495eb904dee51c095f0856ef502d99232cf81fee",
+    "bytes": 5839
   },
   "artifact": {
     "path": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.html",
-    "sha256": "1d40fbd6e3eca39c4bf9f9012e5b77921c3fa0500753503bcb446ac31b891a40",
-    "bytes": 578361
+    "sha256": "fc2e81a6a014abacd89844fa136e09c2a4928f3751d38124fc2e941af9679b18",
+    "bytes": 578373
   },
   "gates": {
     "validate": "pass",
@@ -31,8 +31,18 @@
     "receipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize.json",
     "summaryReceipt": "/home/admin1/Workspace/vibe-platform/docs/demo/vibe-platform-eval.finalize-summary.json"
   },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-21T01:50:04.739Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
   "visualReview": "not-requested",
-  "durationMs": 2248,
+  "durationMs": 2168,
   "browserCheck": {
     "requested": false,
     "ran": false
