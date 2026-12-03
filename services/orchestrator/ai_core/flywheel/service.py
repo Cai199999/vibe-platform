@@ -67,6 +67,7 @@ class FlywheelService:
         root: str | Path | None = None,
         *,
         canary_percent: int | None = None,
+        force_candidate: str | None = None,
     ) -> None:
         if root is None:
             from ai_core.config import get_settings
@@ -75,8 +76,11 @@ class FlywheelService:
             root = settings.flywheel_data_dir
             if canary_percent is None:
                 canary_percent = settings.flywheel_canary_percent
+            if force_candidate is None:
+                force_candidate = settings.flywheel_force_candidate
         self.store = FlywheelStore(Path(root))
         self.canary_percent = int(canary_percent or 10)
+        self.force_candidate = str(force_candidate or "").strip()
 
     # ------------------------------------------------------------
     # 反馈
@@ -564,6 +568,36 @@ class FlywheelService:
         """
         if not str(key or "").strip():
             return None
+        if self.force_candidate:
+            forced = self.store.get_candidate(tenant_id, self.force_candidate)
+            if forced and str(forced.get("kind") or "") == kind:
+                self.store.append_ledger(
+                    tenant_id,
+                    build_ledger_event(
+                        tenant_id=tenant_id,
+                        candidate_id=str(forced.get("id") or ""),
+                        event_type="candidate.routed",
+                        actor=actor,
+                        from_status=str(forced.get("status") or ""),
+                        to_status=str(forced.get("status") or ""),
+                        detail={
+                            "key": str(key),
+                            "bucket": 0,
+                            "percent": 100,
+                            "version": str(forced.get("version") or ""),
+                            "forced": True,
+                        },
+                    ),
+                )
+                return {
+                    "candidateId": str(forced.get("id") or ""),
+                    "version": str(forced.get("version") or ""),
+                    "kind": str(forced.get("kind") or ""),
+                    "percent": 100,
+                    "bucket": 0,
+                    "payload": forced.get("payload") or {},
+                    "forced": True,
+                }
         candidates = self.store.list_candidates(
             tenant_id, status="CANARY", kind=kind, limit=1000
         )

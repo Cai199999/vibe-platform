@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import time
 from dataclasses import replace
 from typing import Any, Mapping, TypedDict
@@ -37,6 +38,7 @@ from typing import Any, Mapping, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from ai_core.a2a import A2A_LOG, build_feedback
+from ai_core.adapters.checkpoint import get_checkpointer_provider
 from ai_core.agent.events import EventSink, NullEventSink
 from ai_core.collaboration.error_router import MAX_FIX_ATTEMPTS
 from ai_core.codegen.visual import (
@@ -96,6 +98,22 @@ from ai_core.observability.fullstack_metrics import FULLSTACK_METRICS
 from ai_core.ports.sandbox import SandboxProvider
 
 logger = logging.getLogger(__name__)
+
+# 仅本地故障诊断：让指定节点在同一个 run_id 的首次执行失败一次，
+# 用于验证“断点恢复”链路；默认关闭，不影响正常生成。
+_DIAGNOSTIC_FAILED_RUNS: set[str] = set()
+
+
+def _should_inject_failure(state: FullstackState, node: str) -> bool:
+    target = os.environ.get("FULLSTACK_DIAGNOSTIC_FAIL_NODE", "").strip()
+    if not target or target != node:
+        return False
+    run_id = str(state.get("run_id") or "")
+    if not run_id or run_id in _DIAGNOSTIC_FAILED_RUNS:
+        return False
+    _DIAGNOSTIC_FAILED_RUNS.add(run_id)
+    logger.warning("诊断注入：%s 首次执行失败 run=%s", node, run_id)
+    return True
 
 
 def _merge_package_manifests(base: str, override: str) -> str:
@@ -309,6 +327,8 @@ class FullstackState(TypedDict, total=False):
     # 缺陷来源是 server/db.js（持久化层）时，BackendCoder 无权修复，
     # 必须回到 DBACoder 重建 ORM / 迁移后再绑定 HTTP 层。
     applier_dba_retry: bool
+    # 用户在澄清里补充的业务目的 / 范围：重跑时注入 LLM 修复 Prompt。
+    clarification_feedback: str
     # Applier / 一致性诊断原文：下一次 BackendCoder 把这段错误反馈给 LLM。
     applier_feedback: list[str]
     applier_feedback_attempt: int
@@ -342,9 +362,11 @@ class FullstackGraphRunner:
         *,
         event_sink: EventSink | None = None,
         backend_llm: LLMBackendCoder | None = None,
+        checkpointer_provider: Any | None = None,
     ) -> None:
         self._sandbox = sandbox
         self._event_sink = event_sink or NullEventSink()
+        self._checkpointer = checkpointer_provider or get_checkpointer_provider()
         # 允许测试注入可观测的修复器；生产环境按配置惰性创建。
         self._backend_llm = backend_llm
         # 两套拓扑共用节点实现：
@@ -370,8 +392,9 @@ class FullstackGraphRunner:
             state.get("sandbox_id"),
             bool(grant_id),
         )
+        config = {"configurable": {"thread_id": str(state.get("run_id") or "")}}
         try:
-            result = self._graphs[mode].invoke(state)
+            result = self._graphs[mode].invoke(state, config)
         finally:
             self._revoke_fast_path(grant_id)
         logger.info(
@@ -380,6 +403,38 @@ class FullstackGraphRunner:
             len(result.get("files") or []),
             result.get("table"),
             result.get("preview_url"),
+        )
+        return dict(result)  # type: ignore[return-value]
+
+    def resume(
+        self,
+        *,
+        run_id: str,
+        mode: str,
+        clarification_feedback: str,
+    ) -> FullstackState:
+        """从最后一个 checkpoint 继续执行，而不是从起点重跑。"""
+        resolved_mode = mode if mode in MODE_NODE_ORDERS else "fullstack"
+        graph = self._graphs[resolved_mode]
+        config = {"configurable": {"thread_id": str(run_id)}}
+        snapshot = graph.get_state(config)
+        if not getattr(snapshot, "values", None):
+            raise FullstackGenerationError(
+                "没有可用于断点恢复的 checkpoint",
+                node="Resume",
+            )
+        # update_state 写入澄清后 invoke(None) 才会从 checkpoint 的 next
+        # 节点继续；直接传 dict 会从 START 重新执行。
+        graph.update_state(
+            config,
+            {"clarification_feedback": str(clarification_feedback or "")},
+        )
+        result = graph.invoke(None, config)
+        logger.info(
+            "FullstackGraph 断点恢复 run_id=%s mode=%s changed_files=%d",
+            run_id,
+            resolved_mode,
+            len(result.get("files") or []),
         )
         return dict(result)  # type: ignore[return-value]
 
@@ -487,7 +542,7 @@ class FullstackGraphRunner:
             builder.add_edge(START, "DBACoder")
             builder.add_edge("DBACoder", "SandboxRestart")
             builder.add_edge("SandboxRestart", END)
-            return builder.compile()
+            return builder.compile(checkpointer=self._checkpointer.get())
 
         if mode == "backend":
             # 后端专家：DBA 提供模型与迁移，BackendCoder 注册业务路由，
@@ -508,7 +563,7 @@ class FullstackGraphRunner:
             )
             builder.add_edge("BuildVerifier", "SandboxRestart")
             builder.add_edge("SandboxRestart", END)
-            return builder.compile()
+            return builder.compile(checkpointer=self._checkpointer.get())
 
         if mode == "frontend":
             # 契约确认后的前端初始化：只生成真实页面骨架并完成构建 / 重启。
@@ -516,7 +571,7 @@ class FullstackGraphRunner:
             builder.add_edge("FrontendCoder", "BuildVerifier")
             builder.add_edge("BuildVerifier", "SandboxRestart")
             builder.add_edge("SandboxRestart", END)
-            return builder.compile()
+            return builder.compile(checkpointer=self._checkpointer.get())
 
         builder.add_node("DBACoder", self._dba_coder)
         builder.add_node("BackendCoder", self._backend_coder)
@@ -557,7 +612,7 @@ class FullstackGraphRunner:
         )
         builder.add_edge("BuildVerifier", "SandboxRestart")
         builder.add_edge("SandboxRestart", END)
-        return builder.compile()
+        return builder.compile(checkpointer=self._checkpointer.get())
 
     @staticmethod
     def _route_after_backend_coder(state: FullstackState) -> str:
@@ -652,6 +707,11 @@ class FullstackGraphRunner:
         sandbox_id = state["sandbox_id"]
         started = time.monotonic()
         self._node_started("BackendCoder", state)
+        if _should_inject_failure(state, "BackendCoder"):
+            raise FullstackGenerationError(
+                "诊断注入：BackendCoder 首次执行失败",
+                node="BackendCoder",
+            )
         try:
             # 正常生成时 fix_routes 为空；自愈时把缺失路由合并进契约路由，
             # 重新生成 server/index.js 与 api-routes.json。
@@ -788,19 +848,23 @@ class FullstackGraphRunner:
             )
             return bundle, False
         try:
-            repaired = coder.repair(
-                contract=state["contract"],
-                bundle=repair_bundle,
-                dba_schema=dba_schema,
-                diagnostics=feedback,
-                attempt=attempt,
-                max_attempts=max_attempts,
-                authoritative_files=(
+            repair_kwargs = {
+                "contract": state["contract"],
+                "bundle": repair_bundle,
+                "dba_schema": dba_schema,
+                "diagnostics": feedback,
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "authoritative_files": (
                     {"server/db.js": authoritative_db_js}
                     if authoritative_db_js
                     else None
                 ),
-            )
+            }
+            clarification = str(state.get("clarification_feedback") or "").strip()
+            if clarification:
+                repair_kwargs["clarification_feedback"] = clarification
+            repaired = coder.repair(**repair_kwargs)
         except LLMBackendRepairUnavailable as exc:
             logger.warning(
                 "LLM BackendCoder 不可用，回退模板 run_id=%s: %s",

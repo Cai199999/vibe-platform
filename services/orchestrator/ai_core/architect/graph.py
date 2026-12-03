@@ -333,6 +333,7 @@ class ArchitectGraphRunner:
             "clarify_gate": self._clarify_gate,
             "draft_contract": self._draft_contract,
             "validate_contract": self._validate_contract,
+            "contract_clarify_gate": self._contract_clarify_gate,
             "revise_contract": self._revise_contract,
             "conflict_gate": self._conflict_gate,
             "contract_ready": self._contract_ready,
@@ -389,10 +390,12 @@ class ArchitectGraphRunner:
             {
                 "contract_ready": "contract_ready",
                 "revise_contract": "revise_contract",
+                "contract_clarify": "contract_clarify_gate",
                 "conflict_gate": "conflict_gate",
                 "failed": "failed",
             },
         )
+        builder.add_edge("contract_clarify_gate", "revise_contract")
         builder.add_edge("revise_contract", "validate_contract")
         # 用户决策后重新跑确定性校验：A/B 修契约，C 直接取消。
         builder.add_conditional_edges(
@@ -800,6 +803,104 @@ class ArchitectGraphRunner:
             "status": "ANALYZING",
         }
 
+    def _contract_clarify_gate(self, state: ArchitectState) -> dict[str, Any]:
+        """契约修复仍失败时，向用户询问业务目的与范围。"""
+        questions = [
+            ArchitectQuestion.model_validate(item)
+            for item in state.get("contract_clarification_questions") or []
+            if isinstance(item, dict)
+        ]
+        count = int(state.get("contract_clarification_count") or 0) + 1
+        round_no = int(state.get("round") or 0) + 1
+        clarification = ArchitectClarification(
+            clarification_id=f"clr_contract_{state.get('run_id')}_{count}",
+            run_id=str(state.get("run_id") or ""),
+            round=round_no,
+            max_rounds=int(state.get("max_rounds") or 10),
+            status="PENDING",
+            app_shape=state.get("app_shape") or None,  # type: ignore[arg-type]
+            confidence_score=float(state.get("confidence_score") or 0.0),
+            threshold=float(state.get("threshold") or 0.85),
+            missing_slots=[
+                "contract.purpose",
+                "contract.operations",
+                "contract.data_scope",
+            ],
+            reason="contract_purpose_clarification",
+            questions=questions,
+            technical_errors=list(
+                state.get("contract_clarification_technical_errors") or []
+            ),
+        )
+        payload = clarification.model_dump(mode="json", by_alias=True)
+        self._emit(
+            "architect.clarification.required",
+            payload,
+            dedupe_key=(
+                "architect.clarification.required:" f"{clarification.clarification_id}"
+            ),
+        )
+        response = interrupt(payload)
+        answers = _normalize_resume_answers(response)
+        by_id = {item.question_id: item for item in questions}
+        lines: list[str] = []
+        messages = list(state.get("messages") or [])
+        history = list(state.get("ui_history") or [])
+        for answer in answers["answers"]:
+            question_id = str(
+                answer.get("questionId") or answer.get("question_id") or ""
+            )
+            question = by_id.get(question_id)
+            value = _answer_value(answer.get("value"), answer.get("text"))
+            if value in (None, ""):
+                continue
+            if question is not None:
+                lines.append(f"{question.prompt}：{value}")
+            content = _answer_content(
+                (
+                    question.model_dump(mode="json", by_alias=True)
+                    if question is not None
+                    else None
+                ),
+                answer.get("value"),
+                answer.get("text"),
+            )
+            if content:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": content,
+                        "round": round_no,
+                        "questionId": question_id,
+                    }
+                )
+                history.append({"role": "user", "content": content})
+        comment = str(answers.get("comment") or "").strip()
+        if comment:
+            lines.append(comment)
+            messages.append(
+                {
+                    "role": "user",
+                    "content": comment,
+                    "round": round_no,
+                    "questionId": None,
+                }
+            )
+            history.append({"role": "user", "content": comment})
+
+        feedback = (
+            "用户基于目的的澄清：" + "；".join(lines)
+            if lines
+            else "用户未提供额外信息，请按最小可运行范围修订契约并保持页面与接口一致"
+        )
+        return {
+            "contract_clarification_count": count,
+            "contract_feedback": feedback,
+            "messages": messages,
+            "ui_history": history[-30:],
+            "status": "REVISING_CONTRACT",
+        }
+
     # --------------------------------------------------------
     # 节点：契约起草 / 校验 / 修订
     # --------------------------------------------------------
@@ -932,6 +1033,15 @@ class ArchitectGraphRunner:
 
         # 确定性契约门禁同样进入统一账本：架构师可看到每条错误的来源、
         # 尝试次数与负责 Agent，便于按目录分派而不是盲目重试。
+        assignments: list[Any] = []
+        attempt = int(state.get("repair_count") or 0) + 1
+        repair_budget = max(
+            1,
+            min(
+                3,
+                int(state.get("repair_limit") or 1) + 1,
+            ),
+        )
         try:
             from ai_core.collaboration.error_router import (
                 GATE_ERRORS,
@@ -945,17 +1055,59 @@ class ArchitectGraphRunner:
                     int(state.get("repair_limit") or 1) + 1,
                 ),
             )
-            GATE_ERRORS.record_validation_issues(
+            assignments = GATE_ERRORS.record_validation_issues(
                 run_id=str(state.get("run_id") or ""),
                 issues=issues,
-                attempt=int(state.get("repair_count") or 0) + 1,
+                attempt=attempt,
                 max_attempts=repair_budget,
             )
         except Exception:  # pragma: no cover - 记录失败不能阻断契约流程
             logger.exception("契约门禁错误入账失败 run=%s", state.get("run_id"))
 
+        if assignments:
+            self._publish_contract_gate_feedback(
+                state,
+                issues,
+                assignments,
+                attempt=attempt,
+                max_attempts=repair_budget,
+            )
+
         repair_limit = int(state.get("repair_limit") or 1)
         repair_count = int(state.get("repair_count") or 0)
+        # 自动修一次仍失败时，不再盲目重试：把“目的 / 必须保留的操作 /
+        # 数据组织方式”交给用户确认，再带着答案修订契约。
+        if (
+            output_phase != "VISUAL_V0"
+            and repair_count >= 1
+            and int(state.get("contract_clarification_count") or 0) < 1
+            and issues
+        ):
+            questions = _contract_purpose_questions(state)
+            self._emit(
+                "architect.contract.purpose_clarification.requested",
+                {
+                    "contractId": state.get("contract_id"),
+                    "issues": issues,
+                    "questionCount": len(questions),
+                },
+                dedupe_key=(
+                    "architect.contract.purpose_clarification:"
+                    f"{state.get('contract_id')}"
+                ),
+            )
+            return {
+                "contract_draft": raw,
+                "contract_issues": issues,
+                "contract_clarification_questions": [
+                    item.model_dump(mode="json", by_alias=True) for item in questions
+                ],
+                "contract_clarification_technical_errors": [
+                    item.to_dict() for item in assignments
+                ],
+                "status": "AWAITING_CONTRACT_CLARIFICATION",
+            }
+
         if repair_count < repair_limit:
             self._emit(
                 "architect.contract.repair.requested",
@@ -1012,6 +1164,74 @@ class ArchitectGraphRunner:
             "error": "实施契约未通过分级校验：" + "；".join(issues),
             "error_code": "CONTRACT_VALIDATION_FAILED",
         }
+
+    def _publish_contract_gate_feedback(
+        self,
+        state: ArchitectState,
+        issues: list[str],
+        assignments: list[Any],
+        *,
+        attempt: int,
+        max_attempts: int,
+    ) -> None:
+        """把契约校验失败接入 A2A 与统一门禁分派。
+
+        契约自检此前只写账本，失败后直接停；现在把诊断、负责 Agent 与
+        尝试次数发回 Architect，使其能在同一 Run 内继续修订，而不是
+        让用户重新发起。
+        """
+        routes = [item.to_dict() for item in assignments]
+        run_id = str(state.get("run_id") or "")
+        contract_id = str(state.get("contract_id") or "")
+        self._emit(
+            "gate.error.routed",
+            {
+                "runId": run_id,
+                "fromAgent": "ConsistencyVerifier",
+                "toAgent": "Architect",
+                "kind": "contract_validation",
+                "assignments": routes,
+            },
+            dedupe_key=f"gate.error.routed:{contract_id}:{attempt}",
+        )
+        feedback = build_feedback(
+            run_id=run_id,
+            from_agent="ConsistencyVerifier",
+            to_agent="Architect",
+            kind="contract_validation",
+            requested_action=(
+                "REVISE_CONTRACT" if attempt <= max_attempts else "REVIEW_CONTRACT"
+            ),
+            summary=(
+                f"契约校验未通过（第 {attempt}/{max_attempts} 次）："
+                f"{len(issues)} 项问题需修订契约后重跑"
+            ),
+            evidence=issues[:10],
+            contract_id=contract_id,
+            payload={
+                "issues": list(issues),
+                "gateRoute": routes,
+                "attempt": attempt,
+                "maxAttempts": max_attempts,
+            },
+        )
+        item = A2A_LOG.publish(feedback)
+        item["gateRoute"] = routes
+        self._emit(
+            "a2a.feedback",
+            item,
+            dedupe_key=f"a2a:{item['feedbackId']}",
+        )
+        try:
+            from ai_core.collaboration.hub import ARCHITECT_HUB
+
+            ARCHITECT_HUB.ingest_feedback(
+                item,
+                task_id=contract_id or run_id,
+                sink=self._event_sink,
+            )
+        except Exception:  # pragma: no cover - 协作写入不能阻断契约修订
+            logger.exception("契约门禁反馈写入协作收件箱失败 run=%s", run_id)
 
     @staticmethod
     def _repair_feedback(
@@ -1479,6 +1699,8 @@ class ArchitectGraphRunner:
         status = state.get("status")
         if status == "FAILED":
             return "failed"
+        if status == "AWAITING_CONTRACT_CLARIFICATION":
+            return "contract_clarify"
         if status == "AWAITING_DECISION":
             return "conflict_gate"
         if state.get("contract_issues"):
@@ -1785,6 +2007,49 @@ def _rag_query(state: ArchitectState) -> str:
     )
     return (f"{state.get('project_name') or ''} {shape} {slots} {history}").strip()[
         :2000
+    ]
+
+
+def _contract_purpose_questions(state: ArchitectState) -> list[ArchitectQuestion]:
+    """契约修复失败后的业务目的澄清：只问目的与范围，不问实现细节。"""
+    count = int(state.get("contract_clarification_count") or 0) + 1
+    suffix = f"{state.get('run_id')}_{count}"
+    return [
+        ArchitectQuestion(
+            question_id=f"cq_goal_{suffix}",
+            slot="contract.purpose",
+            type="free_text",
+            prompt=(
+                "当前方案在页面操作与数据范围上还不一致。"
+                "这个功能最终要帮用户完成什么？"
+            ),
+        ),
+        ArchitectQuestion(
+            question_id=f"cq_ops_{suffix}",
+            slot="contract.operations",
+            type="multi_choice",
+            prompt="页面上的哪些操作必须保留？",
+            options=[
+                {"value": "view", "label": "查看"},
+                {"value": "create", "label": "新建"},
+                {"value": "edit", "label": "编辑"},
+                {"value": "delete", "label": "删除"},
+                {"value": "status", "label": "状态变更"},
+                {"value": "read_only", "label": "仅展示"},
+            ],
+        ),
+        ArchitectQuestion(
+            question_id=f"cq_data_{suffix}",
+            slot="contract.data_scope",
+            type="single_choice",
+            prompt="这些数据希望怎么组织？",
+            options=[
+                {"value": "single_table", "label": "单表"},
+                {"value": "parent_child", "label": "主从多表"},
+                {"value": "read_only", "label": "只读展示"},
+                {"value": "system_decides", "label": "由系统决定"},
+            ],
+        ),
     ]
 
 

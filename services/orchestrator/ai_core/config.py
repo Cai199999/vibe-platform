@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     flywheel_data_dir: str = "data/flywheel"
     # canary 初始流量百分比；候选必须人工审批后才能进入灰度。
     flywheel_canary_percent: int = 10
+    # 仅评测用：强制指定候选 ID，跳过灰度分桶；默认空，不影响正常流量。
+    flywheel_force_candidate: str = ""
     # 多服务生成原型的产物根目录（容器内 /tmp，接口直接回传摘要）。
     generated_apps_root: str = "/tmp/vibe-generated-apps"
 
@@ -355,7 +357,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------
     architect_confidence_threshold: float = 0.85
     architect_max_clarification_rounds: int = 10
-    architect_contract_repair_limit: int = 1
+    architect_contract_repair_limit: int = 3
     # JSON 结构化输出：DeepSeek JSON Output + Pydantic 校验失败回传重试。
     architect_structured_output: bool = True
     # 契约单次输出包含完整 VisualDocument，DeepSeek 默认 4096 容易被截断；

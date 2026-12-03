@@ -157,6 +157,24 @@ class FlywheelServiceTest(unittest.TestCase):
             created_by="alice",
         )
 
+    def test_force_candidate_is_evaluation_only_and_kind_scoped(self) -> None:
+        candidate = self._register("forced-v1")
+        forced = FlywheelService(
+            self.root, canary_percent=10, force_candidate=candidate["id"]
+        )
+
+        selected = forced.route("t", kind="prompt", key="run_1")
+        self.assertIsNotNone(selected)
+        self.assertTrue(selected["forced"])
+        self.assertEqual(selected["candidateId"], candidate["id"])
+        self.assertEqual(selected["payload"]["system"], "新提示词")
+        self.assertIsNone(forced.route("t", kind="model", key="run_1"))
+
+        ledger = forced.list_ledger("t", candidate_id=candidate["id"])
+        routed = [item for item in ledger if item.get("type") == "candidate.routed"]
+        self.assertEqual(len(routed), 1)
+        self.assertTrue(routed[0]["detail"]["forced"])
+
     def test_candidate_full_promotion_flow_and_ledger(self) -> None:
         candidate = self._register()
         self.assertEqual(candidate["status"], "DRAFT")

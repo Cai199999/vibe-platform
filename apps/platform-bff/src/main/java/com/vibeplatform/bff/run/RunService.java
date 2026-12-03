@@ -35,6 +35,8 @@ public class RunService {
             "/api/v1/internal/runs/{runId}/clarifications";
     private static final String CLARIFICATION_ANSWER_PATH =
             "/api/v1/internal/runs/{runId}/clarifications/{clarificationId}/answers";
+    private static final String FULLSTACK_CLARIFICATION_ANSWER_PATH =
+            "/api/v1/internal/fullstack/runs/{runId}/clarifications/{clarificationId}/answers";
     private static final String DECISIONS_PATH =
             "/api/v1/internal/runs/{runId}/decisions";
     private static final String DECISION_ANSWER_PATH =
@@ -210,6 +212,20 @@ public class RunService {
                 CLARIFICATION_ANSWER_PATH,
                 body,
                 "clarification answer",
+                runId,
+                clarificationId
+        );
+    }
+
+    public ResponseEntity<JsonNode> answerFullstackClarification(
+            String runId,
+            String clarificationId,
+            JsonNode body
+    ) {
+        return postJson(
+                FULLSTACK_CLARIFICATION_ANSWER_PATH,
+                body,
+                "fullstack clarification answer",
                 runId,
                 clarificationId
         );

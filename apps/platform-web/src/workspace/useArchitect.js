@@ -789,6 +789,35 @@ function reduceFullstack(state, event) {
         needsClarification: false,
         clarification: null,
       }
+    case 'fullstack.resumed':
+      return {
+        ...base,
+        status: 'RUNNING',
+        starting: true,
+        activeNode: null,
+        error: null,
+        errorCode: null,
+        failureKind: null,
+        needsClarification: false,
+        clarification: null,
+      }
+    case 'fullstack.clarification.required':
+      return {
+        ...base,
+        status: 'AWAITING_CLARIFICATION',
+        starting: false,
+        activeNode: null,
+        error: payload.error || current.error,
+        errorCode: payload.errorCode ?? current.errorCode ?? null,
+        failureKind: payload.failureKind ?? current.failureKind ?? null,
+        a2a: mergeA2A(current.a2a, payload.a2aFeedback),
+        qualityTier: payload.qualityTier ?? current.qualityTier ?? null,
+        warnings: Array.isArray(payload.warnings)
+          ? payload.warnings
+          : current.warnings,
+        needsClarification: true,
+        clarification: payload.clarification ?? null,
+      }
     case 'fullstack.failed':
       return {
         ...base,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ProjectDocsDrawer from './ProjectDocsDrawer.jsx'
+import { submitFullstackClarification } from '../workspace/fullstackStream.js'
 import ProjectDocumentCenter from './ProjectDocumentCenter.jsx'
 import { buildProjectDocs } from '../workspace/projectDocs.js'
 import {
@@ -104,7 +105,7 @@ function initialValue(question) {
  * 对话前置模式下不再提供“全栈 / 轻量 / 脚本”三选一卡片：
  * 应用形态由架构师从自然语言目标中推断，这里统一渲染缺失槽位问题。
  */
-function ClarificationForm({ clarification, submitting, onSubmit, onCancel }) {
+export function ClarificationForm({ clarification, submitting, onSubmit, onCancel }) {
   const questions = clarification.questions ?? []
 
   const [values, setValues] = useState(() => {
@@ -161,6 +162,22 @@ function ClarificationForm({ clarification, submitting, onSubmit, onCancel }) {
           当前置信度 {clampPercent(clarification.confidenceScore)}%
         </span>
       </div>
+
+      {Array.isArray(clarification.technicalErrors) &&
+        clarification.technicalErrors.length > 0 && (
+          <div className="architect-clarification-errors" data-clarification-errors>
+            <span>具体错误</span>
+            <ul>
+              {clarification.technicalErrors.slice(0, 8).map((item, index) => (
+                <li key={`${item.code || 'error'}-${index}`}>
+                  <code>{item.code || 'ERROR'}</code>
+                  <span>{item.message || item.hint || ''}</span>
+                  {item.agent && <em>{item.agent}</em>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
       {questions.map((question) => {
         const value = values[question.questionId]
@@ -304,6 +321,7 @@ function FullstackGeneration({
   a2a = [],
   exporting = false,
   projectMode = 'NEW_PROJECT',
+  session,
 }) {
   const state = fullstack ?? {}
   const existingSource = projectMode === 'EXISTING_SOURCE'
@@ -312,12 +330,20 @@ function FullstackGeneration({
   // 契约矛盾与代码缺陷必须分开处理：矛盾时重试生成只会重复失败，
   // 弹窗直接引导用户回到 Architect 修改契约。
   const needsClarification =
-    status === 'FAILED' &&
+    (status === 'FAILED' || status === 'AWAITING_CLARIFICATION') &&
     Boolean(state.needsClarification) &&
     (!state.contractId || state.contractId === contract?.contractId)
   const clarification = state.clarification || {}
   const clarificationProblems = Array.isArray(clarification.problems)
     ? clarification.problems
+    : []
+  const clarificationTechnicalErrors = Array.isArray(clarification.technicalErrors)
+    ? clarification.technicalErrors
+    : []
+  const clarificationPurposeQuestions = Array.isArray(
+    clarification.purposeQuestions,
+  )
+    ? clarification.purposeQuestions
     : []
   const clarificationPrompt =
     clarification.prompt || state.error || '请修改契约后重新澄清'
@@ -409,6 +435,9 @@ function FullstackGeneration({
   }, [state.runId])
 
   const [clarifyOpen, setClarifyOpen] = useState(false)
+  const [clarifyNote, setClarifyNote] = useState('')
+  const [clarifySubmitting, setClarifySubmitting] = useState(false)
+  const [clarifyError, setClarifyError] = useState('')
 
   useEffect(() => {
     // 每个失败 Run 自动弹一次；用户关闭后仍可从错误卡片重新打开。
@@ -806,10 +835,55 @@ function FullstackGeneration({
               ) : (
                 <pre>{state.error}</pre>
               )}
+              {clarificationTechnicalErrors.length > 0 && (
+                <div data-contract-technical-errors>
+                  <strong>具体错误</strong>
+                  <ul>
+                    {clarificationTechnicalErrors.slice(0, 8).map((item, index) => (
+                      <li key={`${item.code || 'error'}-${index}`}>
+                        <code>{item.code || 'ERROR'}</code>
+                        <span>{item.message || item.hint || ''}</span>
+                        {item.agent && <em>{item.agent}</em>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {clarificationPurposeQuestions.length > 0 && (
+                <div data-contract-purpose-questions>
+                  <strong>需要你确认的目的</strong>
+                  <ul>
+                    {clarificationPurposeQuestions.map((question) => (
+                      <li key={question.questionId}>
+                        {question.prompt}
+                        {Array.isArray(question.options) && question.options.length > 0
+                          ? `（可选：${question.options
+                              .map((option) => option.label)
+                              .join(' / ')}）`
+                          : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <label className="architect-revision">
+                <span>补充你的目标或范围（可留空）</span>
+                <textarea
+                  rows={3}
+                  value={clarifyNote}
+                  placeholder="例如：先交付最小可运行闭环；状态变更必须保留，删除入口可以后置"
+                  onChange={(event) => setClarifyNote(event.target.value)}
+                />
+              </label>
               <p className="architect-clarify-note">
-                点击下方按钮会把这份修正要求发给 Architect；请根据提示调整
-                需求、数据表或接口，再重新确认契约。
+                点击下方按钮会把具体错误、目的问题和你的补充一起发给 Architect；
+                请据此调整需求、数据表或接口，再重新确认契约。
               </p>
+              {clarifyError && (
+                <p className="architect-inline-error" role="alert">
+                  {clarifyError}
+                </p>
+              )}
             </div>
             <div className="dialog-actions">
               <button
@@ -823,12 +897,57 @@ function FullstackGeneration({
                 type="button"
                 className="architect-primary"
                 data-contract-reclarify
-                onClick={() => {
+                disabled={clarifySubmitting}
+                onClick={async () => {
+                  const note = clarifyNote.trim()
+                  let prompt = [clarificationPrompt, note ? `用户补充目的：${note}` : '']
+                    .filter(Boolean)
+                    .join('\n')
+                  let resumed = false
+                  const runId = state.runId
+                  const clarificationId = clarification.clarificationId
+                  if (runId && clarificationId) {
+                    setClarifySubmitting(true)
+                    setClarifyError('')
+                    try {
+                      const freeQuestion = clarificationPurposeQuestions.find(
+                        (question) => question.type === 'free_text',
+                      )
+                      const answers = freeQuestion && note
+                        ? [
+                            {
+                              questionId: freeQuestion.questionId,
+                              prompt: freeQuestion.prompt,
+                              text: note,
+                            },
+                          ]
+                        : []
+                      const result = await submitFullstackClarification({
+                        token: session?.token,
+                        runId,
+                        clarificationId,
+                        answers,
+                        comment: note,
+                      })
+                      if (result?.resumed) {
+                        resumed = true
+                      } else if (result?.revisionPrompt) {
+                        prompt = result.revisionPrompt
+                      }
+                    } catch (cause) {
+                      setClarifyError(
+                        cause?.message ||
+                          '澄清提交失败；仍可回到契约手动修订',
+                      )
+                    } finally {
+                      setClarifySubmitting(false)
+                    }
+                  }
                   setClarifyOpen(false)
-                  onReclarify?.(clarificationPrompt)
+                  if (!resumed) onReclarify?.(prompt)
                 }}
               >
-                回到契约并重新澄清
+                {clarifySubmitting ? '提交中…' : '回到契约并重新澄清'}
               </button>
             </div>
           </div>
@@ -2814,6 +2933,7 @@ export default function ArchitectPanel({
                       a2a={state.a2a}
                       exporting={exporting}
                       projectMode={projectMode}
+                      session={session}
                     />
                   )}
                 </>

@@ -75,6 +75,16 @@ TERMINAL_ARCHITECT_STATUSES = {
 }
 
 
+def canary_experiment_key(request: ArchitectRunRequest, run_id: str) -> str:
+    """同一实验单元（V0 与 BACKEND_BINDING）共享灰度桶。
+
+    BACKEND_BINDING 会携带 ``source.base_run_id`` 指回 V0 Run；用它做 key，
+    避免两个阶段被分到不同候选，导致任务内混合流量。
+    """
+    base = getattr(request.source, "base_run_id", None)
+    return str(base or run_id)
+
+
 # ------------------------------------------------------------
 # 领域异常
 # ------------------------------------------------------------
@@ -267,7 +277,8 @@ class ArchitectService:
 
                 router = get_flywheel_service()
                 tenant = request.tenant_id or "default"
-                model_selection = router.route(tenant, kind="model", key=run_id)
+                canary_key = canary_experiment_key(request, run_id)
+                model_selection = router.route(tenant, kind="model", key=canary_key)
                 model = (
                     validate_model_payload(model_selection.get("payload"))
                     if model_selection
@@ -277,16 +288,14 @@ class ArchitectService:
                     canary_selections.append({**model_selection, "model": model})
                     llm_settings = override_model_settings(self._settings, model)
 
-                prompt_selection = router.route(tenant, kind="prompt", key=run_id)
+                prompt_selection = router.route(tenant, kind="prompt", key=canary_key)
                 appendix = (
                     validate_prompt_payload(prompt_selection.get("payload"))
                     if prompt_selection
                     else ""
                 )
                 if prompt_selection and appendix:
-                    canary_selections.append(
-                        {**prompt_selection, "appendix": appendix}
-                    )
+                    canary_selections.append({**prompt_selection, "appendix": appendix})
             except Exception:  # pragma: no cover - 飞轮故障不能阻断 Run
                 logger.exception("Architect 灰度路由失败 run=%s", run_id)
         llm = self._llm_override or build_architect_llm(
@@ -361,8 +370,7 @@ class ArchitectService:
                 "architect.canary.selected",
                 event_payload,
                 dedupe_key=(
-                    f"architect.canary.selected:{run_id}:"
-                    f"{selection.get('kind')}"
+                    f"architect.canary.selected:{run_id}:" f"{selection.get('kind')}"
                 ),
             )
         threading.Thread(
@@ -1367,6 +1375,9 @@ def _initial_state(active: ActiveArchitectRun, bundle: Any) -> dict[str, Any]:
         "conflict_resolution_applied": False,
         "repair_count": 0,
         "repair_limit": request.options.contract_repair_limit,
+        "contract_clarification_count": 0,
+        "contract_clarification_questions": [],
+        "contract_clarification_technical_errors": [],
         "contract_revision_count": 0,
         "asked_slots": [],
         "messages": [],

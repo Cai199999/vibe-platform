@@ -13,7 +13,9 @@ from ai_core.collaboration.error_router import (
     GateErrorLedger,
     GateErrorRouter,
     all_specs,
+    build_unresolved_error_package,
     error_fingerprint,
+    purpose_questions_for_unresolved,
     spec_for,
 )
 
@@ -217,6 +219,31 @@ class GateRoutingTests(unittest.TestCase):
         self.assertEqual(stats["finalFailures"], 1)
         self.assertEqual(stats["total"], 3)
         self.assertEqual(len(self.ledger.for_run("run_contract")), 2)
+
+
+class UnresolvedPackageTest(unittest.TestCase):
+    def test_package_contains_purpose_questions_and_technical_errors(self) -> None:
+        questions = purpose_questions_for_unresolved("run_1")
+        package = build_unresolved_error_package(
+            summary="生成失败",
+            assignments=[
+                {
+                    "code": "CONTRACT_VALIDATION_FAILED",
+                    "message": "缺少 frontend_routes",
+                }
+            ],
+            purpose_questions=questions,
+        )
+        self.assertEqual(package["summary"], "生成失败")
+        self.assertEqual(
+            package["technicalErrors"][0]["code"],
+            "CONTRACT_VALIDATION_FAILED",
+        )
+        self.assertEqual(
+            package["purposeQuestions"][0]["slot"],
+            "unresolved.purpose",
+        )
+        self.assertTrue(package["purposeQuestions"][1]["options"])
 
 
 if __name__ == "__main__":

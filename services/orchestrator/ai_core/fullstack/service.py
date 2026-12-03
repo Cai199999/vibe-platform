@@ -79,7 +79,7 @@ from ai_core.ports.sandbox import SandboxError, SandboxProvider
 
 logger = logging.getLogger(__name__)
 
-TERMINAL_FULLSTACK_STATUSES = {"SUCCEEDED", "FAILED"}
+TERMINAL_FULLSTACK_STATUSES = {"SUCCEEDED", "FAILED", "HANDOFF_TO_ARCHITECT"}
 
 
 # ------------------------------------------------------------
@@ -127,6 +127,11 @@ class FullstackRunIdConflictError(FullstackServiceError):
     status_code = 409
 
 
+class FullstackClarificationNotPendingError(FullstackServiceError):
+    code = "FULLSTACK_CLARIFICATION_NOT_PENDING"
+    status_code = 409
+
+
 # ------------------------------------------------------------
 # 运行期数据
 # ------------------------------------------------------------
@@ -150,6 +155,10 @@ class ActiveFullstackRun:
     defect_kind: str | None = None
     needs_clarification: bool = False
     clarification: dict[str, Any] | None = None
+    # 用户澄清内容；CODE 失败重跑时注入 LLM 修复 Prompt。
+    clarification_feedback: str = ""
+    # True 表示下一次 worker 从 LangGraph checkpoint 继续，而不是从起点重跑。
+    resume_mode: bool = False
     # 前端骨架模式下生成的完整 src/App.jsx，用于前端把真实源码写回项目。
     frontend_entry: str = ""
     # 本次是否使用冻结 VisualDocument 做 CodeGen；前端据此切换画布模式。
@@ -305,6 +314,7 @@ class FullstackService:
                 active,
                 "项目正在被其它操作写入，请稍后重试。",
                 "PROJECT_BUSY",
+                failure_kind="ENVIRONMENT",
             )
 
     def _run_worker_locked(self, active: ActiveFullstackRun) -> None:
@@ -348,6 +358,8 @@ class FullstackService:
                 return
             warnings.append(f"L1 敏捷模式跳过契约审计阻断：{audit.summary()}")
 
+        resume_mode = active.resume_mode
+        active.resume_mode = False
         runner = FullstackGraphRunner(self._sandbox, event_sink=active.buffer)
         visual_document = (
             active.request.visual_document or active.contract.visual_document
@@ -366,9 +378,17 @@ class FullstackService:
             "quality_tier": policy.tier,
             "warnings": warnings,
             "build_retry_count": 0,
+            "clarification_feedback": active.clarification_feedback,
         }
         try:
-            outcome = runner.run(initial)
+            if resume_mode:
+                outcome = runner.resume(
+                    run_id=active.run_id,
+                    mode=active.request.options.mode,
+                    clarification_feedback=active.clarification_feedback,
+                )
+            else:
+                outcome = runner.run(initial)
             with _ACTIVE_LOCK:
                 active.files = list(outcome.get("files") or [])
                 active.frontend_entry = str(outcome.get("frontend_entry") or "")
@@ -454,7 +474,10 @@ class FullstackService:
             )
         except SandboxError as exc:
             self._complete_failure(
-                active, f"沙盒操作失败: {exc}", "FULLSTACK_SANDBOX_ERROR"
+                active,
+                f"沙盒操作失败: {exc}",
+                "FULLSTACK_SANDBOX_ERROR",
+                failure_kind="ENVIRONMENT",
             )
         except Exception as exc:  # noqa: BLE001 - 后台线程必须收敛
             logger.exception("fullstack run failed run_id=%s", active.run_id)
@@ -711,10 +734,11 @@ class FullstackService:
             stage=f"fullstack.{node or 'unknown'}",
         )
         # 终态失败同样进入门禁错误账本，保证每条报错都有结构化日志与统计。
+        assignment: Any | None = None
         try:
             from ai_core.collaboration.error_router import GATE_ERRORS
 
-            GATE_ERRORS.record_final_failure(
+            assignment = GATE_ERRORS.record_final_failure(
                 run_id=active.run_id,
                 code=code,
                 message=error,
@@ -723,34 +747,105 @@ class FullstackService:
             )
         except Exception:  # pragma: no cover - 日志失败不能阻断终态事件
             logger.exception("门禁错误终态入账失败 run=%s", active.run_id)
+
+        # Agent 无法解决的代码 / 契约失败：打包具体错误与目的问题，
+        # 让前端从“重试”转为“向用户澄清”。
+        if failure_kind == "CONTRACT" or (
+            failure_kind == "CODE" and code != "FULLSTACK_INTERNAL_ERROR"
+        ):
+            needs_clarification = True
+            try:
+                from ai_core.collaboration.error_router import (
+                    build_unresolved_error_package,
+                    purpose_questions_for_unresolved,
+                )
+
+                prefix = f"{active.run_id}_{node or code}"
+                purpose = purpose_questions_for_unresolved(prefix, summary=error)
+                if clarification is None:
+                    clarification = build_unresolved_error_package(
+                        summary=error,
+                        assignments=[assignment] if assignment else [],
+                        purpose_questions=purpose,
+                        prompt=error,
+                    )
+                else:
+                    problems = list(clarification.get("problems") or [])
+                    technical = [
+                        {
+                            "code": str(item.get("code") or ""),
+                            "message": str(item.get("message") or ""),
+                            "hint": str(item.get("hint") or ""),
+                        }
+                        for item in problems
+                        if isinstance(item, dict)
+                    ]
+                    if not technical and assignment is not None:
+                        technical = [assignment.to_dict()]
+                    clarification = {
+                        **clarification,
+                        "technicalErrors": clarification.get("technicalErrors")
+                        or technical,
+                        "purposeQuestions": clarification.get("purposeQuestions")
+                        or purpose,
+                    }
+            except Exception:  # pragma: no cover - 打包失败不能阻断终态事件
+                logger.exception("失败澄清打包失败 run=%s", active.run_id)
+        if clarification is not None:
+            clarification = {
+                **clarification,
+                "clarificationId": str(
+                    clarification.get("clarificationId") or f"fclr_{active.run_id}"
+                ),
+            }
+        needs_clarification = bool(needs_clarification and clarification)
+        common = {
+            "runId": active.run_id,
+            "mode": active.request.options.mode,
+            "contractId": active.contract.contract_id,
+            "sandboxId": active.sandbox_id,
+            "qualityTier": active.quality_tier,
+            "warnings": list(active.warnings),
+            "node": node,
+            "error": envelope.user_message,
+            "errorCode": code,
+            # 前端据此决定是“重试生成”还是“回到契约澄清”。
+            "failureKind": failure_kind,
+            "defectKind": defect_kind,
+            "needsClarification": needs_clarification,
+            "clarification": clarification or {},
+            # 完整 A2A 交互记录：前端据此展示“谁向谁提出了什么”，
+            # 并可从 revise/review 请求直接回到架构师修订契约。
+            "a2aFeedback": A2A_LOG.list_for_run(active.run_id),
+            "metrics": FULLSTACK_METRICS.snapshot(),
+        }
+
+        if needs_clarification:
+            # 非终态：保留 Run 与事件流，等待用户通过澄清接口回答。
+            active.buffer.emit(
+                "fullstack.clarification.required",
+                attach_error_envelope(
+                    {**common, "status": "AWAITING_CLARIFICATION"},
+                    envelope,
+                ),
+                dedupe_key=(f"fullstack.clarification.required:{active.run_id}:{code}"),
+            )
+            with _ACTIVE_LOCK:
+                active.status = "AWAITING_CLARIFICATION"
+                active.error = error
+                active.error_code = code
+                active.failure_kind = failure_kind
+                active.defect_kind = defect_kind
+                active.needs_clarification = True
+                active.clarification = clarification
+                active.touch()
+            return
+
         # 先发终态事件，再改快照状态：测试 / 前端一旦观察到 FAILED，
         # 就能确定对应的 fullstack.failed 已经在缓冲区内，避免竞态。
         active.buffer.emit(
             "fullstack.failed",
-            attach_error_envelope(
-                {
-                    "runId": active.run_id,
-                    "status": "FAILED",
-                    "mode": active.request.options.mode,
-                    "contractId": active.contract.contract_id,
-                    "sandboxId": active.sandbox_id,
-                    "qualityTier": active.quality_tier,
-                    "warnings": list(active.warnings),
-                    "node": node,
-                    "error": envelope.user_message,
-                    "errorCode": code,
-                    # 前端据此决定是“重试生成”还是“回到契约澄清”。
-                    "failureKind": failure_kind,
-                    "defectKind": defect_kind,
-                    "needsClarification": needs_clarification,
-                    "clarification": clarification or {},
-                    # 完整 A2A 交互记录：前端据此展示“谁向谁提出了什么”，
-                    # 并可从 revise/review 请求直接回到架构师修订契约。
-                    "a2aFeedback": A2A_LOG.list_for_run(active.run_id),
-                    "metrics": FULLSTACK_METRICS.snapshot(),
-                },
-                envelope,
-            ),
+            attach_error_envelope({**common, "status": "FAILED"}, envelope),
             dedupe_key=f"fullstack.failed:{active.run_id}:{code}",
         )
         with _ACTIVE_LOCK:
@@ -759,9 +854,155 @@ class FullstackService:
             active.error_code = code
             active.failure_kind = failure_kind
             active.defect_kind = defect_kind
-            active.needs_clarification = needs_clarification
+            active.needs_clarification = False
             active.clarification = clarification
             active.touch()
+
+    def answer_clarification(
+        self,
+        run_id: str,
+        clarification_id: str,
+        *,
+        answers: list[dict[str, Any]] | None = None,
+        comment: str = "",
+    ) -> dict[str, Any]:
+        """记录用户对全栈失败的澄清，并生成回到 Architect 的修订提示。"""
+        active = get_active_fullstack_run(run_id)
+        if active is None:
+            raise FullstackRunNotFoundError(f"Fullstack Run 不存在: {run_id}")
+        clarification = dict(active.clarification or {})
+        if not active.needs_clarification or not clarification:
+            raise FullstackClarificationNotPendingError("当前 Run 没有待回答的澄清")
+        expected = str(clarification.get("clarificationId") or "")
+        if expected and expected != clarification_id:
+            raise FullstackClarificationNotPendingError(
+                f"澄清不存在或已回答: {clarification_id}"
+            )
+
+        lines = [
+            str(
+                clarification.get("prompt")
+                or clarification.get("summary")
+                or "请根据具体错误调整需求与契约。"
+            )
+        ]
+        for answer in answers or []:
+            if not isinstance(answer, dict):
+                continue
+            value = answer.get("value") or answer.get("text")
+            if value in (None, ""):
+                continue
+            prompt = answer.get("prompt") or answer.get("questionId") or "用户回答"
+            lines.append(f"{prompt}：{value}")
+        note = str(comment or "").strip()
+        if note:
+            lines.append(f"用户补充：{note}")
+        code_failure = active.failure_kind == "CODE"
+        lines.append(
+            "请按上述目的修复代码并重新生成。"
+            if code_failure
+            else "请据此修订契约并重新确认，不要继续重试同一份契约。"
+        )
+        revision_prompt = "\n".join(line for line in lines if line)
+
+        updated = {
+            **clarification,
+            "status": "ANSWERED",
+            "answers": list(answers or []),
+            "comment": note,
+            "revisionPrompt": revision_prompt,
+        }
+        if code_failure:
+            # 代码缺陷不换契约：带用户澄清重跑同一 fullstack Run。
+            with _ACTIVE_LOCK:
+                active.status = "RUNNING"
+                active.clarification = updated
+                active.clarification_feedback = revision_prompt
+                active.resume_mode = True
+                active.needs_clarification = False
+                active.error = None
+                active.error_code = None
+                active.failure_kind = None
+                active.defect_kind = None
+                active.touch()
+            active.buffer.emit(
+                "fullstack.clarification.answered",
+                {
+                    "runId": run_id,
+                    "clarificationId": expected or clarification_id,
+                    "revisionPrompt": revision_prompt,
+                    "clarification": updated,
+                },
+                dedupe_key=f"fullstack.clarification.answered:{run_id}",
+            )
+            active.buffer.emit(
+                "fullstack.resumed",
+                {
+                    "runId": run_id,
+                    "clarificationId": expected or clarification_id,
+                    "feedback": revision_prompt,
+                },
+                dedupe_key=f"fullstack.resumed:{run_id}",
+            )
+            threading.Thread(
+                target=self._run_worker, args=(active,), daemon=True
+            ).start()
+            return {
+                "runId": run_id,
+                "clarificationId": expected or clarification_id,
+                "status": "RUNNING",
+                "resumed": True,
+                "revisionPrompt": revision_prompt,
+                "clarification": updated,
+            }
+
+        with _ACTIVE_LOCK:
+            active.status = "HANDOFF_TO_ARCHITECT"
+            active.clarification = updated
+            active.needs_clarification = False
+            active.touch()
+        active.buffer.emit(
+            "fullstack.clarification.answered",
+            {
+                "runId": run_id,
+                "clarificationId": expected or clarification_id,
+                "revisionPrompt": revision_prompt,
+                "clarification": updated,
+            },
+            dedupe_key=f"fullstack.clarification.answered:{run_id}",
+        )
+        # 关闭 SSE：契约失败必须在 Architect 侧修订，不能在原 Run 内重跑；
+        # 保留 HANDOFF_TO_ARCHITECT 状态，便于快照与前端区分“已回答”。
+        active.buffer.emit(
+            "fullstack.failed",
+            {
+                "runId": run_id,
+                "status": "HANDOFF_TO_ARCHITECT",
+                "mode": active.request.options.mode,
+                "contractId": active.contract.contract_id,
+                "sandboxId": active.sandbox_id,
+                "qualityTier": active.quality_tier,
+                "warnings": list(active.warnings),
+                "error": "已记录澄清，请回到 Architect 修订契约。",
+                "errorCode": active.error_code or "CONTRACT_REVISION_REQUIRED",
+                "failureKind": active.failure_kind,
+                "defectKind": active.defect_kind,
+                "needsClarification": False,
+                "clarificationAnswered": True,
+                "revisionPrompt": revision_prompt,
+                "clarification": updated,
+                "a2aFeedback": A2A_LOG.list_for_run(run_id),
+                "metrics": FULLSTACK_METRICS.snapshot(),
+            },
+            dedupe_key=f"fullstack.failed:{run_id}:clarification-answered",
+        )
+        return {
+            "runId": run_id,
+            "clarificationId": expected or clarification_id,
+            "status": "HANDOFF_TO_ARCHITECT",
+            "revisionPrompt": revision_prompt,
+            "clarification": updated,
+        }
 
     # --------------------------------------------------------
     # 契约 / 沙盒

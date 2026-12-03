@@ -296,9 +296,7 @@ _register(
     "testing",
     "生成页面缺少表单/按钮/输入框",
 )
-_register(
-    "UI_CLICK_NO_EFFECT", ("FrontendCoder",), "testing", "点击提交后页面无反馈"
-)
+_register("UI_CLICK_NO_EFFECT", ("FrontendCoder",), "testing", "点击提交后页面无反馈")
 _register(
     "UI_ASSERTION_FAILED",
     ("FrontendCoder",),
@@ -874,6 +872,59 @@ class GateErrorRouter:
         return self.ledger.stats(top)
 
 
+def purpose_questions_for_unresolved(
+    prefix: str,
+    *,
+    summary: str = "",
+) -> list[dict[str, Any]]:
+    """Agent 无法解决时的通用“基于目的”问题（业务语言，不含实现细节）。"""
+    return [
+        {
+            "questionId": f"uq_goal_{prefix}",
+            "slot": "unresolved.purpose",
+            "type": "free_text",
+            "prompt": "这次失败影响了哪个业务目标？请用一句话说明。",
+            "required": True,
+            "options": [],
+        },
+        {
+            "questionId": f"uq_priority_{prefix}",
+            "slot": "unresolved.priority",
+            "type": "single_choice",
+            "prompt": "你希望优先保证什么？",
+            "required": True,
+            "options": [
+                {"value": "complete", "label": "功能完整"},
+                {"value": "runnable", "label": "先能运行"},
+                {"value": "data", "label": "数据正确"},
+                {"value": "ui", "label": "界面一致"},
+            ],
+        },
+    ]
+
+
+def build_unresolved_error_package(
+    *,
+    summary: str,
+    assignments: Iterable[Any] = (),
+    purpose_questions: Iterable[Mapping[str, Any]] = (),
+    prompt: str = "",
+) -> dict[str, Any]:
+    """打包“Agent 无法解决”的错误：目的问题 + 具体错误明细。"""
+    technical = []
+    for item in assignments:
+        if hasattr(item, "to_dict"):
+            technical.append(item.to_dict())
+        elif isinstance(item, Mapping):
+            technical.append(dict(item))
+    return {
+        "summary": str(summary or ""),
+        "prompt": str(prompt or summary or ""),
+        "technicalErrors": technical,
+        "purposeQuestions": [dict(item) for item in purpose_questions],
+    }
+
+
 # 单进程单例：Graph / Service / API 共用。
 GATE_ERRORS = GateErrorRouter()
 
@@ -887,7 +938,9 @@ __all__ = [
     "GateErrorRouter",
     "GateErrorSpec",
     "all_specs",
+    "build_unresolved_error_package",
     "canonical_code",
     "error_fingerprint",
+    "purpose_questions_for_unresolved",
     "spec_for",
 ]

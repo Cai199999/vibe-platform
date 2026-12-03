@@ -15,7 +15,11 @@ from ai_core.agent.events import (
     peer_event_buffer,
 )
 from ai_core.api.errors import sandbox_error_to_http
-from ai_core.domain.fullstack import FullstackRunRequest, FullstackRunSnapshot
+from ai_core.domain.fullstack import (
+    FullstackClarificationAnswerRequest,
+    FullstackRunRequest,
+    FullstackRunSnapshot,
+)
 from ai_core.error_envelope import stream_event_frames
 from ai_core.fullstack.service import (
     FullstackService,
@@ -80,6 +84,25 @@ def get_fullstack_run(run_id: str) -> FullstackRunSnapshot:
     service = FullstackService()
     try:
         return service.snapshot(run_id)
+    except Exception as exc:  # noqa: BLE001
+        _raise_http(exc)
+
+
+@router.post("/runs/{run_id}/clarifications/{clarification_id}/answers")
+def answer_fullstack_clarification(
+    run_id: str,
+    clarification_id: str,
+    payload: FullstackClarificationAnswerRequest,
+) -> dict[str, object]:
+    """记录全栈失败澄清，返回回到 Architect 的修订提示。"""
+    service = FullstackService()
+    try:
+        return service.answer_clarification(
+            run_id,
+            clarification_id,
+            answers=payload.answers,
+            comment=payload.comment,
+        )
     except Exception as exc:  # noqa: BLE001
         _raise_http(exc)
 

@@ -305,6 +305,10 @@ class ArchitectState(TypedDict, total=False):
     conflict_resolution_applied: bool
     repair_count: int
     repair_limit: int
+    # 契约修复失败后向用户发起的“基于目的”的澄清次数与问题。
+    contract_clarification_count: int
+    contract_clarification_questions: list[dict[str, Any]]
+    contract_clarification_technical_errors: list[dict[str, Any]]
     contract_revision_count: int
     asked_slots: list[str]
     messages: list[dict[str, Any]]

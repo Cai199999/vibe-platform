@@ -108,6 +108,7 @@ class LLMBackendCoder:
         attempt: int = 1,
         max_attempts: int = 1,
         authoritative_files: Mapping[str, str] | None = None,
+        clarification_feedback: str = "",
     ) -> GeneratedBundle:
         """基于 Applier 诊断修复模板产物。
 
@@ -138,6 +139,7 @@ class LLMBackendCoder:
             max_attempts=max_attempts,
             authoritative_files=authoritative_files,
             previous_attempt=bool(bundle.metadata.get("applierPreviousAttempt")),
+            clarification_feedback=clarification_feedback,
         )
         collector = UsageCollector()
         try:
@@ -230,6 +232,7 @@ class LLMBackendCoder:
         max_attempts: int,
         authoritative_files: Mapping[str, str] | None = None,
         previous_attempt: bool = False,
+        clarification_feedback: str = "",
     ) -> str:
         core = core_table_for_contract(contract)
         routes = [
@@ -274,6 +277,14 @@ class LLMBackendCoder:
             if previous_attempt
             else ""
         )
+        clarification_section = ""
+        clarification = str(clarification_feedback or "").strip()
+        if clarification:
+            if len(clarification) > 4000:
+                clarification = clarification[:4000] + "\n... [用户澄清已截断]"
+            clarification_section = (
+                "## 用户澄清（本轮必须遵守的业务目的与范围）\n" f"{clarification}\n\n"
+            )
         human = (
             f"## 修复轮次\n第 {attempt}/{max_attempts} 次 LLM 修复\n"
             f"{attempt_note}\n"
@@ -286,6 +297,7 @@ class LLMBackendCoder:
             f"## schema.core.json（DBACoder 权威输出）\n```json\n"
             f"{dba_schema}\n```\n\n"
             f"{db_section}"
+            f"{clarification_section}"
             f"## Applier AST 门禁诊断\n{diagnostic_lines}\n\n"
             f"## 当前 server/index.js（需要修复的完整文件）\n"
             f"```javascript\n{current_text}\n```\n\n"

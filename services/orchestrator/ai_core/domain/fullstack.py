@@ -25,7 +25,13 @@ from ai_core.domain.common import CamelModel
 from ai_core.domain.project_mode import ProjectMode
 from ai_core.domain.visual_document import VisualDocument
 
-FullstackRunStatus = Literal["RUNNING", "SUCCEEDED", "FAILED"]
+FullstackRunStatus = Literal[
+    "RUNNING",
+    "SUCCEEDED",
+    "FAILED",
+    "AWAITING_CLARIFICATION",
+    "HANDOFF_TO_ARCHITECT",
+]
 
 
 class FullstackSource(CamelModel):
@@ -94,6 +100,13 @@ class FullstackRunRequest(CamelModel):
         if not self.sandbox_id and self.source.sandbox_id:
             self.sandbox_id = self.source.sandbox_id
         return self
+
+
+class FullstackClarificationAnswerRequest(CamelModel):
+    """用户对全栈失败澄清的回答。"""
+
+    answers: list[dict[str, Any]] = Field(default_factory=list)
+    comment: str = ""
 
 
 class FullstackGeneratedFile(CamelModel):

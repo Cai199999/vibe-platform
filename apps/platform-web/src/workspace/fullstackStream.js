@@ -24,6 +24,40 @@ export function isRunExpiredCode(code) {
   return RUN_EXPIRED_CODES.has(code)
 }
 
+/** 提交全栈失败澄清，返回回到 Architect 的修订提示。 */
+export async function submitFullstackClarification({
+  token,
+  runId,
+  clarificationId,
+  answers = [],
+  comment = '',
+} = {}) {
+  if (!runId || !clarificationId) {
+    throw new Error('缺少 runId 或 clarificationId')
+  }
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/fullstack/clarifications/${encodeURIComponent(
+      clarificationId,
+    )}/answers`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token ?? ''}`,
+      },
+      body: JSON.stringify({ answers, comment }),
+    },
+  )
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(
+      body?.detail?.message || body?.message || `HTTP ${response.status}`,
+    )
+  }
+  return body
+}
+
 export async function responseError(response, { allowExpired = true } = {}) {
   let body = null
   try {

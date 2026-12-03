@@ -109,6 +109,18 @@ public class RunController {
     }
 
     /**
+     * 全栈失败澄清：记录用户目的与补充，返回回到 Architect 的修订提示。
+     */
+    @PostMapping("/{runId}/fullstack/clarifications/{clarificationId}/answers")
+    public ResponseEntity<JsonNode> answerFullstackClarification(
+            @PathVariable String runId,
+            @PathVariable String clarificationId,
+            @RequestBody(required = false) JsonNode body
+    ) {
+        return runService.answerFullstackClarification(runId, clarificationId, body);
+    }
+
+    /**
      * Run 快照：刷新页面 / 重连后恢复当前状态与待回答澄清。
      */
     @GetMapping("/{runId}")

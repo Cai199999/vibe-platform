@@ -139,7 +139,7 @@ class ArchitectRunOptions(CamelModel):
     rag_provider: Literal["hybrid", "markdown", "chroma"] = "hybrid"
     rag_top_k: int = Field(default=5, ge=1, le=10)
     max_source_bytes: int = Field(default=200_000, ge=1_000, le=2_000_000)
-    contract_repair_limit: int = Field(default=1, ge=0, le=2)
+    contract_repair_limit: int = Field(default=3, ge=0, le=3)
 
 
 class KnowledgeDocument(CamelModel):
@@ -406,6 +406,8 @@ class ArchitectClarification(CamelModel):
     missing_slots: list[str] = Field(default_factory=list)
     reason: str = "missing_required_slots"
     questions: list[ArchitectQuestion] = Field(default_factory=list)
+    # Agent 无法解决的具体错误明细（错误码 / 负责 Agent / 尝试次数）。
+    technical_errors: list[dict[str, Any]] = Field(default_factory=list)
     answered_at: datetime | None = None
 
 

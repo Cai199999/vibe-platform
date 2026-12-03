@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import unittest
@@ -467,9 +468,7 @@ class CoderTests(unittest.TestCase):
             tables=[
                 DdlTable("facility_points", (DdlColumn("name", "TEXT"),)),
                 DdlTable("inspection_tasks", (DdlColumn("status", "TEXT"),)),
-                DdlTable(
-                    "users", (DdlColumn("password_hash", "TEXT"),)
-                ),
+                DdlTable("users", (DdlColumn("password_hash", "TEXT"),)),
             ],
         )
         self.assertIn("listTableRecords(table", dashboard)
@@ -545,10 +544,12 @@ class CoderTests(unittest.TestCase):
                 description="上传影像记录",
             ),
             (relation, "inspection_task", "task_id"),
-            {"enabled": True, "post_middleware": "upload.single('file'), ", "body_patch": ""},
-            child_table=DdlTable(
-                "image_records", (DdlColumn("image_url", "TEXT"),)
-            ),
+            {
+                "enabled": True,
+                "post_middleware": "upload.single('file'), ",
+                "body_patch": "",
+            },
+            child_table=DdlTable("image_records", (DdlColumn("image_url", "TEXT"),)),
         )
         self.assertIn('body["image_url"]', url_code)
 
@@ -3340,29 +3341,32 @@ class ServiceTests(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             snapshot = service.snapshot(run_id)
-            if snapshot.status in {"SUCCEEDED", "FAILED"}:
+            if snapshot.status in {"SUCCEEDED", "FAILED", "AWAITING_CLARIFICATION"}:
                 break
             time.sleep(0.02)
 
         snapshot = service.snapshot(run_id)
-        self.assertEqual(snapshot.status, "FAILED")
+        self.assertEqual(snapshot.status, "AWAITING_CLARIFICATION")
         self.assertEqual(snapshot.error_code, "CONTRACT_REVISION_REQUIRED")
         self.assertEqual(snapshot.failure_kind, "CONTRACT")
         self.assertEqual(snapshot.defect_kind, "CONTRACT_DEFECT")
         self.assertTrue(snapshot.needs_clarification)
         self.assertIn("/api/v1/ghost", snapshot.clarification["prompt"])
-        failed = next(
+        self.assertTrue(snapshot.clarification.get("technicalErrors"))
+        self.assertTrue(snapshot.clarification.get("purposeQuestions"))
+        clarification_id = snapshot.clarification["clarificationId"]
+        required = next(
             event
             for event in active.buffer.snapshot()
-            if event.type == "fullstack.failed"
+            if event.type == "fullstack.clarification.required"
         )
-        self.assertTrue(failed.payload["needsClarification"])
-        self.assertEqual(failed.payload["failureKind"], "CONTRACT")
-        self.assertEqual(failed.payload["defectKind"], "CONTRACT_DEFECT")
-        self.assertIn("metrics", failed.payload)
-        # 失败事件必须带完整 A2A 记录，前端才能直接展示“谁向架构师提出了
+        self.assertTrue(required.payload["needsClarification"])
+        self.assertEqual(required.payload["failureKind"], "CONTRACT")
+        self.assertEqual(required.payload["defectKind"], "CONTRACT_DEFECT")
+        self.assertIn("metrics", required.payload)
+        # 澄清事件必须带完整 A2A 记录，前端才能直接展示“谁向架构师提出了
         # 什么”，并一键触发契约修订。
-        a2a = failed.payload.get("a2aFeedback") or []
+        a2a = required.payload.get("a2aFeedback") or []
         self.assertTrue(
             any(
                 item["toAgent"] == "Architect"
@@ -3371,6 +3375,28 @@ class ServiceTests(unittest.TestCase):
             ),
             a2a,
         )
+
+        answered = service.answer_clarification(
+            run_id,
+            clarification_id,
+            comment="先交付最小可运行闭环",
+        )
+        self.assertEqual(answered["status"], "HANDOFF_TO_ARCHITECT")
+        self.assertIn("先交付最小可运行闭环", answered["revisionPrompt"])
+        self.assertTrue(
+            any(
+                event.type == "fullstack.clarification.answered"
+                for event in active.buffer.snapshot()
+            )
+        )
+        failed = next(
+            event
+            for event in active.buffer.snapshot()
+            if event.type == "fullstack.failed"
+        )
+        self.assertFalse(failed.payload["needsClarification"])
+        self.assertTrue(failed.payload["clarificationAnswered"])
+        self.assertEqual(failed.payload["status"], "HANDOFF_TO_ARCHITECT")
         self.assertEqual(sandbox.verified, [])
 
     def test_nested_route_without_child_table_requires_contract_revision(
@@ -3424,12 +3450,12 @@ class ServiceTests(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             snapshot = service.snapshot(run_id)
-            if snapshot.status in {"SUCCEEDED", "FAILED"}:
+            if snapshot.status in {"SUCCEEDED", "FAILED", "AWAITING_CLARIFICATION"}:
                 break
             time.sleep(0.02)
 
         snapshot = service.snapshot(run_id)
-        self.assertEqual(snapshot.status, "FAILED")
+        self.assertEqual(snapshot.status, "AWAITING_CLARIFICATION")
         self.assertEqual(snapshot.error_code, "CONTRACT_REVISION_REQUIRED")
         self.assertEqual(snapshot.defect_kind, "CONTRACT_DEFECT")
         self.assertTrue(snapshot.needs_clarification)
@@ -3439,12 +3465,12 @@ class ServiceTests(unittest.TestCase):
                 for problem in snapshot.clarification["problems"]
             )
         )
-        failed = next(
+        required = next(
             event
             for event in active.buffer.snapshot()
-            if event.type == "fullstack.failed"
+            if event.type == "fullstack.clarification.required"
         )
-        self.assertEqual(failed.payload["defectKind"], "CONTRACT_DEFECT")
+        self.assertEqual(required.payload["defectKind"], "CONTRACT_DEFECT")
         self.assertFalse(
             any(
                 event.type == "fullstack.node.started"
@@ -3693,6 +3719,165 @@ CREATE TABLE job_descriptions (
             any("applications" in problem.message for problem in audit.problems),
             audit.problems,
         )
+
+
+class FailureClarificationPackageTest(unittest.TestCase):
+    class _Buffer:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict]] = []
+
+        def emit(self, event_type: str, payload: dict, dedupe_key=None) -> None:
+            self.events.append((event_type, payload))
+
+    def _active(self, run_id: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            run_id=run_id,
+            buffer=self._Buffer(),
+            request=SimpleNamespace(options=SimpleNamespace(mode="fullstack")),
+            contract=SimpleNamespace(contract_id="ctr_fail"),
+            sandbox_id="sbx_fail",
+            quality_tier="L2",
+            warnings=[],
+            touch=lambda: None,
+        )
+
+    def test_code_failure_packages_errors_and_purpose_questions(self) -> None:
+        service = object.__new__(FullstackService)
+        active = self._active("fsk_code_fail")
+        service._complete_failure(
+            active,
+            "构建失败：缺少业务路由",
+            "FULLSTACK_GENERATION_FAILED",
+            node="BuildVerifier",
+            failure_kind="CODE",
+            defect_kind="CODE_DEFECT",
+        )
+        event = next(
+            payload
+            for event_type, payload in active.buffer.events
+            if event_type == "fullstack.clarification.required"
+        )
+        self.assertTrue(event["needsClarification"])
+        self.assertTrue(event["clarification"]["technicalErrors"])
+        self.assertTrue(event["clarification"]["purposeQuestions"])
+
+    def test_code_failure_answer_resumes_same_run(self) -> None:
+        from ai_core.fullstack.service import _ACTIVE_RUNS
+
+        service = object.__new__(FullstackService)
+        active = self._active("fsk_code_resume")
+        active.status = "AWAITING_CLARIFICATION"
+        active.failure_kind = "CODE"
+        active.needs_clarification = True
+        active.clarification = {
+            "clarificationId": "fclr_code",
+            "prompt": "构建失败：缺少业务路由",
+        }
+        _ACTIVE_RUNS[active.run_id] = active
+        try:
+            with patch("threading.Thread.start"):
+                result = service.answer_clarification(
+                    active.run_id,
+                    "fclr_code",
+                    comment="优先保证数据正确",
+                )
+        finally:
+            _ACTIVE_RUNS.pop(active.run_id, None)
+
+        self.assertTrue(result["resumed"])
+        self.assertEqual(result["status"], "RUNNING")
+        self.assertEqual(active.status, "RUNNING")
+        self.assertIn("优先保证数据正确", active.clarification_feedback)
+        self.assertTrue(
+            any(
+                event_type == "fullstack.resumed"
+                for event_type, _ in active.buffer.events
+            )
+        )
+
+    def test_environment_failure_does_not_force_clarification(self) -> None:
+        service = object.__new__(FullstackService)
+        active = self._active("fsk_env_fail")
+        service._complete_failure(
+            active,
+            "沙盒操作失败",
+            "FULLSTACK_SANDBOX_ERROR",
+            failure_kind="ENVIRONMENT",
+        )
+        event = next(
+            payload
+            for event_type, payload in active.buffer.events
+            if event_type == "fullstack.failed"
+        )
+        self.assertFalse(event["needsClarification"])
+
+
+class CheckpointResumeTest(unittest.TestCase):
+    def test_code_failure_resumes_from_checkpoint_without_reclarify(self) -> None:
+        sandbox = _MemorySandbox()
+        service = FullstackService(sandbox=sandbox)
+        run_id = f"fsk_resume_{uuid.uuid4().hex[:10]}"
+        contract = _contract()
+        request = FullstackRunRequest.model_validate(
+            {
+                "runId": run_id,
+                "projectId": "proj_resume",
+                "contractId": contract.contract_id,
+                "contract": contract.model_dump(mode="json", by_alias=True),
+                "source": {"files": _base_files()},
+                "options": {"verifyBuild": True},
+            }
+        )
+        with patch.dict(
+            os.environ,
+            {"FULLSTACK_DIAGNOSTIC_FAIL_NODE": "BackendCoder"},
+        ):
+            active = service.start_stream(request)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                snapshot = service.snapshot(run_id)
+                if snapshot.status in {
+                    "AWAITING_CLARIFICATION",
+                    "FAILED",
+                    "SUCCEEDED",
+                }:
+                    break
+                time.sleep(0.02)
+
+        snapshot = service.snapshot(run_id)
+        self.assertEqual(snapshot.status, "AWAITING_CLARIFICATION")
+        self.assertEqual(snapshot.failure_kind, "CODE")
+        clarification_id = snapshot.clarification["clarificationId"]
+        result = service.answer_clarification(
+            run_id,
+            clarification_id,
+            comment="按契约修复并优先保证数据正确",
+        )
+        self.assertTrue(result["resumed"])
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            final = service.snapshot(run_id)
+            if final.status in {"SUCCEEDED", "FAILED", "HANDOFF_TO_ARCHITECT"}:
+                break
+            time.sleep(0.02)
+
+        final = service.snapshot(run_id)
+        self.assertEqual(final.status, "SUCCEEDED")
+        events = active.buffer.snapshot()
+        types = [event.type for event in events]
+        self.assertEqual(types.count("fullstack.clarification.required"), 1)
+        self.assertIn("fullstack.resumed", types)
+        # 断点恢复：DBACoder 只跑一次，BackendCoder 失败后从自身继续。
+        starts = [
+            event.payload.get("node")
+            for event in events
+            if event.type == "fullstack.node.started"
+        ]
+        self.assertEqual(starts.count("DBACoder"), 1)
+        self.assertEqual(starts.count("BackendCoder"), 2)
 
 
 if __name__ == "__main__":
