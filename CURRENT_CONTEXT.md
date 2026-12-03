@@ -202,8 +202,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 性能实验：v1 三轮 2/3 通过，质量 0.667 被拒绝；v2 三轮 3/3，均值 504.3→414.8 秒（-17.8%）、成本 -19.1%；10% 灰度后再次契约失败，质量 0.5 自动回滚。
 - 契约校验失败接入 `error_router` + A2A：发布 `gate.error.routed` 与 `a2a.feedback`（ConsistencyVerifier→Architect）并写入协作收件箱；`contract_repair_limit` 默认 1→3。
 - 契约自动修一次仍失败时弹“基于目的”的澄清：功能目的、必须保留的操作、数据组织方式；用户回答后带着反馈修订契约，最多澄清 1 次。
-- Agent 无法解决的 CODE/CONTRACT 失败统一打包 `technicalErrors` + `purposeQuestions`；`fullstack.failed` 带 `needsClarification`，前端契约弹窗同时展示具体错误、目的问题与用户补充。环境/沙盒/内部错误不误触发澄清。
+- Agent 无法解决的 CODE/CONTRACT 失败统一打包 `technicalErrors` + `purposeQuestions`；非终态事件 `fullstack.clarification.required` 带 `needsClarification`，前端同时展示具体错误、目的问题与用户补充。环境/沙盒/内部错误不误触发澄清。
 - 受控失败诊断（只读页提示词）未复现契约失败（620 秒 PASS），强制开关已关闭；该路径由后端 62+18 项与前端 ClarificationForm 渲染测试覆盖。
 - 实测直接调用 fullstack 流（GhostButton 调用未声明路由）：`fullstack.failed` 实带 `needsClarification=true`、`technicalErrors`（undeclared_interaction_route）与 `purposeQuestions`；浏览器弹窗尚未实拍。
 - 全栈失败澄清改为非终态 `AWAITING_CLARIFICATION`：发 `fullstack.clarification.required`，SSE 保持。`CODE` 失败回答后从 LangGraph checkpoint 断点恢复（`update_state` + `invoke(None)`），状态 `RUNNING`、发 `fullstack.resumed`，澄清注入 LLM BackendCoder 修复 Prompt；`CheckpointResumeTest` 验证 DBACoder 只跑 1 次、BackendCoder 失败后继续、只澄清 1 次。`CONTRACT` 失败回答后转 `HANDOFF_TO_ARCHITECT`，发 `fullstack.clarification.answered` + 终态 `fullstack.failed`（带 `revisionPrompt`），前端自动回 Architect 修订。live HTTP 恢复受 sandbox 启动超时阻塞，未完成。
 - 仍缺：canary 分桶未覆盖 `base_run_id` 缺失的流程（同任务出现两个 key），后续改用 `projectId`。
+- 今日固化：`docs/memory/2026-12-03_contract_clarification_fullstack_resume.md`。
