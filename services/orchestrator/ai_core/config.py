@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     sandbox_image: str = "vibe-platform/sandbox-react:dev"
     sandbox_template_dir: str = "/app/sandbox_template"
     sandbox_workdir: str = "/app"
+    # 跨沙盒共享 npm 缓存卷：每个全栈任务都要给 server/ 安装依赖，
+    # 冷缓存会把 BuildVerifier 拖到一分钟以上。空字符串表示不挂载。
+    sandbox_npm_cache_volume: str = "vibe-sandbox-npm-cache"
     sandbox_dev_port: int = 5173
     # 草稿预览端口：与主预览同时发布，审批前 iframe 指向这里。
     sandbox_draft_port: int = 5174

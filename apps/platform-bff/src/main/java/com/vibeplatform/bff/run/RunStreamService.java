@@ -39,6 +39,8 @@ public class RunStreamService {
             "/api/v1/internal/fullstack/runs/stream";
     private static final String STREAM_EVENTS_PATH =
             "/api/v1/internal/runs/{runId}/events/stream";
+    private static final String FULLSTACK_EVENTS_PATH =
+            "/api/v1/internal/fullstack/runs/{runId}/events/stream";
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {
             };
@@ -184,6 +186,36 @@ public class RunStreamService {
             Integer afterSeq,
             String lastEventId
     ) {
+        return replayFrom(STREAM_EVENTS_PATH, "run.failed", runId, afterSeq, lastEventId);
+    }
+
+    /**
+     * 全栈 Run 专用重放。
+     *
+     * <p>进程重启后 AI Core 会为中断的 Run 补终态事件；全栈 Run 必须补
+     * {@code fullstack.failed}，否则前端收到 {@code run.failed} 会误判。</p>
+     */
+    public Flux<ServerSentEvent<String>> replayFullstack(
+            String runId,
+            Integer afterSeq,
+            String lastEventId
+    ) {
+        return replayFrom(
+                FULLSTACK_EVENTS_PATH,
+                "fullstack.failed",
+                runId,
+                afterSeq,
+                lastEventId
+        );
+    }
+
+    private Flux<ServerSentEvent<String>> replayFrom(
+            String eventsPath,
+            String defaultTerminalType,
+            String runId,
+            Integer afterSeq,
+            String lastEventId
+    ) {
         int effectiveAfterSeq = afterSeq == null ? 0 : Math.max(0, afterSeq);
         if (effectiveAfterSeq == 0 && lastEventId != null && !lastEventId.isBlank()) {
             try {
@@ -195,10 +227,10 @@ public class RunStreamService {
         final int resumeFrom = effectiveAfterSeq;
         AtomicBoolean streamStarted = new AtomicBoolean(false);
         AtomicReference<String> terminalEventType =
-                new AtomicReference<>("run.failed");
+                new AtomicReference<>(defaultTerminalType);
         return aiCoreStreamWebClient.get()
                 .uri(uriBuilder -> uriBuilder
-                        .path(STREAM_EVENTS_PATH)
+                        .path(eventsPath)
                         .queryParam("afterSeq", resumeFrom)
                         .build(runId))
                 .accept(MediaType.TEXT_EVENT_STREAM)

@@ -2,7 +2,7 @@
  * 全栈生成 SSE 客户端。
  *
  * 启动接口：POST /api/v1/runs/fullstack（BFF -> Python FullstackGraph）
- * 断线重放：GET  /api/v1/runs/{runId}/events/stream
+ * 断线重放：GET  /api/v1/runs/{runId}/fullstack/events/stream
  *
  * 与前端的 Architect / UI Run 客户端保持同样的 fetch + ReadableStream
  * 实现：原生 EventSource 不支持 POST body 与 Authorization。
@@ -190,7 +190,7 @@ export async function streamFullstack({
       } else {
         const query = lastSeq > 0 ? `?afterSeq=${lastSeq}` : ''
         response = await fetch(
-          `/api/v1/runs/${encodeURIComponent(resolvedRunId)}/events/stream${query}`,
+          `/api/v1/runs/${encodeURIComponent(resolvedRunId)}/fullstack/events/stream${query}`,
           {
             method: 'GET',
             headers: { ...headers, 'Last-Event-ID': String(lastSeq) },

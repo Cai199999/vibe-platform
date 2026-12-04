@@ -44,12 +44,26 @@ function loadPlaywright() {
 
 const { chromium } = loadPlaywright()
 const WEB = process.env.WEB_URL || 'http://127.0.0.1:5173'
-const CHROME =
-  process.env.CHROME_BIN ||
-  path.join(
-    os.homedir(),
-    '.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
-  )
+function resolveChrome() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN
+  const expected = chromium.executablePath()
+  if (fs.existsSync(expected)) return expected
+  const cache = path.join(os.homedir(), '.cache', 'ms-playwright')
+  if (fs.existsSync(cache)) {
+    const candidates = fs
+      .readdirSync(cache)
+      .filter((item) => item.startsWith('chromium-'))
+      .sort()
+      .reverse()
+    for (const item of candidates) {
+      const binary = path.join(cache, item, 'chrome-linux64', 'chrome')
+      if (fs.existsSync(binary)) return binary
+    }
+  }
+  return expected
+}
+
+const CHROME = resolveChrome()
 const PROVIDER = process.env.G1_PROVIDER || 'mock'
 const MODEL = process.env.G1_MODEL || 'auto'
 const AI_BASE = (process.env.G1_AI_URL || 'http://127.0.0.1:8100').replace(
@@ -273,7 +287,8 @@ async function reopenProject(page, projectName) {
 async function ensureArchitectPanel(page, panel, projectName = '') {
   if (await panel.isVisible().catch(() => false)) return true
   try {
-    await panel.waitFor({ state: 'visible', timeout: 60000 })
+    // 产品未自动打开面板时不要白等；10 秒后立即走兜底重开。
+    await panel.waitFor({ state: 'visible', timeout: 10000 })
     return true
   } catch {
     // 确认视觉后页面偶尔回到项目首页；先重新打开本项目，再尝试顶部入口。
@@ -392,7 +407,9 @@ async function runTask(browser, task) {
     await active.locator('.model-picker select').selectOption(PROVIDER)
     await active.locator('.canvas-start-button').click()
 
-    const panel = page.locator('.architect-panel')
+    // 多个项目 Tab 同时渲染 ArchitectPanel；必须限定在当前 Tab，
+    // 否则 isVisible() 会读到后台项目的隐藏面板。
+    const panel = page.locator('.tab-window.is-active .architect-panel')
     await panel.waitFor({ state: 'visible', timeout: 30000 })
     await panel.locator('[data-architect-goal]').fill(task.goal)
     await panel
@@ -429,10 +446,16 @@ async function runTask(browser, task) {
       .click()
     await page.waitForURL(/\/workspace/, { timeout: 60000 })
 
-    log(task.id, 'backend binding')
+    log(task.id, 'backend binding', {
+      elapsedMs: Date.now() - startedAt,
+      url: page.url(),
+    })
     if (!(await ensureArchitectPanel(page, panel, record.projectName))) {
       throw new Error('架构师面板未重新打开（项目页可能回到演示项目）')
     }
+    log(task.id, 'binding: panel visible', {
+      elapsedMs: Date.now() - startedAt,
+    })
     await page.waitForTimeout(800)
     const bindingClarification = panel.locator('.architect-clarification')
     const bindingContract = panel.locator('.contract-viewer')
@@ -474,6 +497,9 @@ async function runTask(browser, task) {
       await page.waitForTimeout(2000)
     }
     if (!contractReady) throw new Error('契约未在时限内就绪')
+    log(task.id, 'binding: contract visible', {
+      elapsedMs: Date.now() - startedAt,
+    })
 
     await panel
       .locator('.architect-status')
@@ -487,6 +513,9 @@ async function runTask(browser, task) {
       .filter({ hasText: '已确认' })
       .waitFor({ timeout: 60000 })
     record.timeline.contractReadyMs = Date.now() - startedAt
+    log(task.id, 'binding: contract confirmed', {
+      elapsedMs: Date.now() - startedAt,
+    })
 
     log(task.id, 'run CodeGen/fullstack')
     const generate = panel.locator('[data-visual-codegen-generate]')

@@ -30,6 +30,7 @@ from ai_core.domain.architect import (
 )
 from ai_core.domain.fullstack import FullstackRunOptions, FullstackRunRequest
 from ai_core.fullstack.coders import (
+    ensure_dev_runner_files,
     DdlColumn,
     DdlTable,
     GeneratedBundle,
@@ -63,6 +64,7 @@ from ai_core.fullstack.graph import (
     FullstackConsistencyError,
     FullstackContractContradictionError,
     FullstackGraphRunner,
+    FullstackSandboxError,
 )
 from ai_core.fullstack.mysql_schema import MysqlMigrationCheck
 from ai_core.fullstack.quality import (
@@ -393,6 +395,20 @@ class _FlakySandbox(_MemorySandbox):
             logs=f"{check} ok",
             logs_truncated=False,
         )
+
+
+class _RestartFailSandbox(_MemorySandbox):
+    """重启阶段失败：用于验证环境问题不会触发代码澄清。"""
+
+    def restart(
+        self,
+        sandbox_id: str,
+        ready_path: str = "/",
+        *,
+        require_root: bool = False,
+    ) -> None:
+        self.restarts.append((sandbox_id, ready_path))
+        raise RuntimeError("沙盒开发服务器启动超时")
 
 
 class CoderTests(unittest.TestCase):
@@ -1263,6 +1279,38 @@ CREATE TABLE stock_movements (
         self.assertIn('"dev:vite": "vite"', patched_package)
         self.assertIn("server/index.js", bundle.files["scripts/dev.mjs"])
 
+    def test_backend_dev_runner_wires_vite_only_package(self) -> None:
+        """backend 模式必须让根 dev 脚本同时拉起 Express。"""
+        files = ensure_dev_runner_files(
+            '{"name": "sandbox", "scripts": {"dev": "vite"}}'
+        )
+
+        self.assertIn("package.json", files)
+        self.assertIn("scripts/dev.mjs", files)
+        package = json.loads(files["package.json"])
+        self.assertEqual(package["scripts"]["dev"], "node scripts/dev.mjs")
+        self.assertEqual(package["scripts"]["dev:vite"], "vite")
+        self.assertIn("server/index.js", files["scripts/dev.mjs"])
+
+    def test_backend_dev_runner_respects_custom_command(self) -> None:
+        """已有自定义启动方式时不覆盖。"""
+        self.assertEqual(
+            ensure_dev_runner_files('{"scripts": {"dev": "next dev"}}'),
+            {},
+        )
+        self.assertEqual(
+            ensure_dev_runner_files(
+                '{"scripts": {"dev": "concurrently \\"vite\\" \\"node server/index.js\\""}}'
+            ),
+            {},
+        )
+
+    def test_backend_dev_runner_is_idempotent(self) -> None:
+        self.assertEqual(
+            ensure_dev_runner_files('{"scripts": {"dev": "node scripts/dev.mjs"}}'),
+            {},
+        )
+
     def test_visual_frontend_bundle_skips_unanchored_panel(self) -> None:
         """Visual CodeGen 全栈模式不能注入没有源码锚点的旧数据面板。"""
         main = (
@@ -1854,6 +1902,35 @@ class GraphTests(unittest.TestCase):
             ],
         )
         self.assertEqual(sandbox.restarts, [(sandbox.handle.sandbox_id, "/api/health")])
+        # backend 模式不跑 FrontendCoder，必须在 BackendCoder 补齐双服务
+        # 启动脚本，否则 /api/health 探活必然失败。
+        package = json.loads(sandbox.files["package.json"])
+        self.assertEqual(package["scripts"]["dev"], "node scripts/dev.mjs")
+        self.assertIn("scripts/dev.mjs", sandbox.files)
+
+    def test_sandbox_restart_failure_is_environment_not_code(self) -> None:
+        """沙盒启动失败是环境问题：不能要求用户回答代码目的。"""
+        sandbox = _RestartFailSandbox()
+        sandbox.files = _base_files()
+        buffer = RunEventBuffer("fsk_restart_fail")
+        runner = FullstackGraphRunner(sandbox, event_sink=buffer)
+
+        with self.assertRaises(FullstackSandboxError) as raised:
+            runner.run(
+                {
+                    "run_id": "fsk_restart_fail",
+                    "project_id": "proj_fullstack",
+                    "sandbox_id": sandbox.handle.sandbox_id,
+                    "preview_url": sandbox.handle.preview_url,
+                    "contract": _contract(),
+                    "options": FullstackRunOptions(mode="backend"),
+                    "files": [],
+                }
+            )
+
+        self.assertEqual(raised.exception.failure_kind, "ENVIRONMENT")
+        self.assertFalse(raised.exception.needs_clarification)
+        self.assertEqual(raised.exception.node, "SandboxRestart")
 
     def test_graph_generates_files_and_restarts_sandbox(self) -> None:
         sandbox = _MemorySandbox()

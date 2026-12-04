@@ -2093,9 +2093,7 @@ def _upload_fields_patch(table: DdlTable | None) -> str:
         return ""
     lines = ["  if (request.file) {"]
     if file_name:
-        lines.append(
-            f"    body[{json.dumps(file_name)}] = request.file.originalname"
-        )
+        lines.append(f"    body[{json.dumps(file_name)}] = request.file.originalname")
     if file_path:
         lines.append(
             "    body["
@@ -2926,13 +2924,8 @@ def _relation_entity_route_code(
         middleware = ""
     else:
         upload_enabled = bool(upload.get("enabled"))
-        body_patch = (
-            _upload_fields_patch(child_table)
-            or (
-                (upload or {}).get("body_patch", "")
-                if upload_enabled
-                else ""
-            )
+        body_patch = _upload_fields_patch(child_table) or (
+            (upload or {}).get("body_patch", "") if upload_enabled else ""
         )
         body = (
             "  const body = request.body && typeof request.body === 'object'"
@@ -5199,6 +5192,43 @@ def generate_frontend_skeleton_bundle(contract: ArchitectContract) -> GeneratedB
     )
 
 
+_VITE_ONLY_DEV_RE = re.compile(r"^vite(?:\s|$)")
+_API_AWARE_DEV_MARKERS = ("dev.mjs", "server/index", "concurrently")
+
+
+def ensure_dev_runner_files(existing_package: str | None) -> dict[str, str]:
+    """为后端增量模式补齐“Vite + Express”启动脚本。
+
+    ``backend`` 模式不执行 FrontendCoder；若沙盒根 ``package.json`` 的
+    ``dev`` 仍是纯 ``vite``，容器里的 ``npm run dev`` 只启动前端，
+    Express 从未监听 3000，沙盒重启探活 ``/api/health`` 必然超时。
+    只在启动命令明显是平台默认 Vite 时接管；自定义 dev 命令保持原样。
+    """
+    if not existing_package:
+        return {}
+    try:
+        package = json.loads(existing_package)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(package, dict):
+        return {}
+    scripts = package.get("scripts")
+    if not isinstance(scripts, dict):
+        scripts = {}
+        package["scripts"] = scripts
+    dev = str(scripts.get("dev") or "").strip()
+    if dev and not _VITE_ONLY_DEV_RE.match(dev):
+        return {}
+    if any(marker in dev for marker in _API_AWARE_DEV_MARKERS):
+        return {}
+    scripts["dev"] = "node scripts/dev.mjs"
+    scripts.setdefault("dev:vite", "vite")
+    return {
+        "package.json": json.dumps(package, ensure_ascii=False, indent=2) + "\n",
+        "scripts/dev.mjs": DEV_SCRIPT_TEMPLATE,
+    }
+
+
 def generate_frontend_bundle(
     contract: ArchitectContract,
     *,
@@ -5472,6 +5502,7 @@ __all__ = [
     "collection_path",
     "contract_database_engine",
     "core_table_for_contract",
+    "ensure_dev_runner_files",
     "extract_column_defs",
     "extract_columns",
     "extract_orm_schema",

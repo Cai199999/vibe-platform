@@ -14,7 +14,6 @@
  *   NODE_PATH=/tmp/vibe-e2e/node_modules node scripts/architect_visual_chain_e2e.mjs
  */
 import { createRequire } from 'node:module'
-import os from 'node:os'
 import path from 'node:path'
 
 const require = createRequire(import.meta.url)
@@ -46,12 +45,7 @@ const { chromium } = loadPlaywright()
 const WEB = process.env.WEB_URL || 'http://127.0.0.1:5173'
 const BFF = process.env.BFF_URL || 'http://127.0.0.1:8080'
 const PY_AI = process.env.PY_AI_URL || 'http://127.0.0.1:8100'
-const CHROME =
-  process.env.CHROME_BIN ||
-  path.join(
-    os.homedir(),
-    '.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
-  )
+const CHROME = process.env.CHROME_BIN || chromium.executablePath()
 const GOAL =
   '做一个订单管理后台：成员登录后查看订单列表，并能在表单里新建订单；' +
   '订单和成员数据需要持久化到 MySQL。'
@@ -1273,6 +1267,10 @@ async function main() {
       .locator('[data-architect-quality-tier] input[value="L2_STANDARD"]')
       .check({ force: true })
     await panel.locator('[data-architect-start]').click()
+    // 方案侦察：E2E 不引入外部复用方案，直接自研。
+    const skipSolution = panel.locator('[data-architect-solution-skip]')
+    await skipSolution.waitFor({ state: 'visible', timeout: 60000 })
+    await skipSolution.click()
 
     log('drive V0 clarifications')
     await driveV0(page, panel)

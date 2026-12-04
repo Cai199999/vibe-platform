@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -28,6 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 BASE_URL = os.environ.get("AI_BASE_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -99,8 +101,14 @@ def read_sse(
     *,
     after_seq: int = 0,
     timeout: float = STREAM_TIMEOUT,
+    extra_terminal_types: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """读取一条 SSE，直到服务端写入终态后关闭连接。"""
+    """读取一条 SSE，直到服务端写入终态后关闭连接。
+
+    ``extra_terminal_types`` 用于“挂起但非终态”的事件：全栈澄清会让 Run
+    停在 AWAITING_CLARIFICATION 且保持 SSE 打开。调用方需要先在这里
+    返回、回答澄清，再用 ``after_seq`` 重连继续读。
+    """
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     query = f"?afterSeq={after_seq}" if after_seq > 0 else ""
     request = urllib.request.Request(
@@ -126,6 +134,8 @@ def read_sse(
         "fullstack.completed",
         "fullstack.failed",
     }
+    if extra_terminal_types:
+        terminal_types |= set(extra_terminal_types)
 
     def flush() -> dict[str, Any] | None:
         nonlocal data_lines, event_name
@@ -176,7 +186,9 @@ def start_architect() -> tuple[str, dict[str, Any], int, list[dict[str, Any]]]:
         "tenantId": "tenant_e2e",
         "projectId": f"project_{run_id}",
         "projectName": "Fullstack E2E",
-        "source": {"files": {"src/App.jsx": SOURCE_APP}},
+        # 不能带 source.files：确定性模式判定会把任何非空源码视为
+        # EXISTING_SOURCE，后续 fullstack CodeGen 会被门禁 422 拒绝。
+        # 源码只在 FullstackGraph 请求里回传。
         "uiHistory": [{"role": "user", "content": "先做一个能运行的待办界面"}],
         "options": {
             "llmProvider": "mock",
@@ -276,6 +288,39 @@ def confirm_contract(
     confirmed = terminal["payload"]["contract"]
     check(confirmed["status"] == "CONFIRMED", "确认后的契约状态错误")
     return confirmed
+
+
+def freeze_contract_visual_document(contract: dict[str, Any]) -> dict[str, Any] | None:
+    """把契约里的 DRAFT 虚拟树冻结成 CodeGen 可接受的 FROZEN 版本。
+
+    真实用户会在画布点击“确认视觉”完成冻结；E2E 没有画布，按同一规则
+    自增 revision、写 frozenAt 并计算 contentHash。
+    """
+    visual = (contract or {}).get("visualDocument")
+    if not isinstance(visual, dict):
+        return None
+    if str(visual.get("status") or "").upper() in {"FROZEN", "COMPILED"}:
+        return visual
+    document = json.loads(json.dumps(visual))
+    document["status"] = "FROZEN"
+    review = document.get("review")
+    if not isinstance(review, dict):
+        review = {}
+        document["review"] = review
+    review["frozenAt"] = datetime.now(timezone.utc).isoformat()
+    document["revision"] = int(document.get("revision") or 0) + 1
+    metadata = document.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        document["metadata"] = metadata
+    metadata.pop("contentHash", None)
+    raw = json.dumps(
+        document, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    metadata["contentHash"] = (
+        "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    )
+    return document
 
 
 def start_fullstack(
@@ -428,7 +473,11 @@ def main() -> int:
     sandbox_id = ""
     try:
         print("\n== 2. 全栈生成 SSE：DBACoder -> BackendCoder -> FrontendCoder ==")
-        events, terminal = start_fullstack(f"fsk_{run_id}", confirmed)
+        visual = freeze_contract_visual_document(confirmed)
+        check(visual is not None, "契约缺少 visualDocument，无法冻结后 CodeGen")
+        events, terminal = start_fullstack(
+            f"fsk_{run_id}", confirmed, visual_document=visual
+        )
         types = [event.get("type") for event in events]
         check(
             terminal.get("type") == "fullstack.completed",
@@ -452,7 +501,12 @@ def main() -> int:
         check("server/schema.sql" in generated_paths, "缺少 schema.sql 生成日志")
         check("server/index.js" in generated_paths, "缺少后端代码生成日志")
         check("server/db.js" in generated_paths, "缺少 Sequelize ORM 生成日志")
-        check("src/fullstack-api.jsx" in generated_paths, "缺少前端接入生成日志")
+        # 冻结 VisualDocument → Visual CodeGen 的真实产物（不再是旧数据面板）。
+        check("src/App.jsx" in generated_paths, "缺少 Visual CodeGen 前端入口")
+        check(
+            "public/vibe-source-map.json" in generated_paths,
+            "缺少 Visual CodeGen 源码映射",
+        )
         check("Dockerfile" in generated_paths, "缺少 Dockerfile 生成日志")
         check("render.yaml" in generated_paths, "缺少 render.yaml 生成日志")
         check(".env.example" in generated_paths, "缺少 .env.example 生成日志")

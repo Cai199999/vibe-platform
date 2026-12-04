@@ -76,11 +76,15 @@ TERMINAL_ARCHITECT_STATUSES = {
 
 
 def canary_experiment_key(request: ArchitectRunRequest, run_id: str) -> str:
-    """同一实验单元（V0 与 BACKEND_BINDING）共享灰度桶。
+    """同一项目共享灰度桶，V0 与 BACKEND_BINDING 不能分到不同候选。
 
-    BACKEND_BINDING 会携带 ``source.base_run_id`` 指回 V0 Run；用它做 key，
-    避免两个阶段被分到不同候选，导致任务内混合流量。
+    早期用 ``source.base_run_id`` 指回 V0 Run，但 V0 请求本身没有该字段，
+    BACKEND_BINDING 也可能缺失；两端一旦各自用 run_id 兜底，同一任务就会
+    落进两个桶。``project_id`` 必填且跨阶段稳定，直接作为实验单元。
     """
+    project_id = str(getattr(request, "project_id", "") or "")
+    if project_id:
+        return project_id
     base = getattr(request.source, "base_run_id", None)
     return str(base or run_id)
 
@@ -227,6 +231,37 @@ def find_confirmed_contract_for_project(project_id: str) -> ArchitectContract | 
             if latest is None or active.updated_at > latest[0]:
                 latest = (active.updated_at, contract.model_copy(deep=True))
     return latest[1] if latest else None
+
+
+def find_visual_v0_snapshot_for_project(
+    project_id: str,
+) -> tuple[ArchitectContract, dict[str, Any]] | None:
+    """查找项目最近的 VISUAL_V0 契约快照与槽位。
+
+    两阶段流程里 V0 契约通过“确认视觉”冻结，而不是走 contract 决策接口，
+    因此状态仍是 AWAITING_CONFIRMATION；它仍是后端绑定的权威结构来源。
+    """
+    latest: tuple[datetime, ArchitectContract, dict[str, Any]] | None = None
+    with _ACTIVE_LOCK:
+        for active in _ACTIVE_RUNS.values():
+            if active.request.project_id != project_id:
+                continue
+            if active.output_phase != "VISUAL_V0":
+                continue
+            contract = active.contract
+            if contract is None or not contract.components:
+                continue
+            if str(getattr(contract, "output_phase", "")) != "VISUAL_V0":
+                continue
+            if latest is None or active.updated_at > latest[0]:
+                latest = (
+                    active.updated_at,
+                    contract.model_copy(deep=True),
+                    dict(active.state.get("slots") or {}),
+                )
+    if latest is None:
+        return None
+    return latest[1], latest[2]
 
 
 class ArchitectService:
@@ -1122,7 +1157,18 @@ class ArchitectService:
                 active.messages = list(state.get("messages") or [])
                 active.error = state.get("error") or None
                 active.error_code = state.get("error_code") or None
-                active.contract = _contract_from_state(state) or active.contract
+                incoming = _contract_from_state(state)
+                if incoming is not None:
+                    # 确认动作发生在图之外；图终态里的 contract 仍是
+                    # AWAITING_CONFIRMATION。不能用它覆盖已确认版本，
+                    # 否则 V0 契约在快照与后端绑定查找里都会“未确认”。
+                    already_confirmed = (
+                        active.contract is not None
+                        and active.contract.status == "CONFIRMED"
+                        and active.contract.contract_id == incoming.contract_id
+                    )
+                    if not already_confirmed:
+                        active.contract = incoming
                 should_cancel = False
 
                 if interrupted:
@@ -1311,8 +1357,19 @@ def _adopted_value(question: Any) -> Any:
 
 def _initial_state(active: ActiveArchitectRun, bundle: Any) -> dict[str, Any]:
     request = active.request
+    base_contract: dict[str, Any] = {}
+    v0_contract: ArchitectContract | None = None
+    v0_slots: dict[str, Any] = {}
+    if active.output_phase == "BACKEND_BINDING":
+        # 绑定阶段复用最近的 VISUAL_V0 契约与槽位做确定性装配；V0 通过
+        # “确认视觉”冻结，状态可能仍是 AWAITING_CONFIRMATION。
+        snapshot = find_visual_v0_snapshot_for_project(request.project_id)
+        if snapshot is not None:
+            v0_contract, v0_slots = snapshot
+            base_contract = v0_contract.model_dump(mode="json", by_alias=True)
     return {
         "run_id": active.run_id,
+        "base_contract": base_contract,
         "project_id": request.project_id,
         "project_name": request.project_name,
         "source_files": bundle.files,
@@ -1345,7 +1402,7 @@ def _initial_state(active: ActiveArchitectRun, bundle: Any) -> dict[str, Any]:
         "max_rounds": request.options.max_clarification_rounds,
         "round": 0,
         "status": "INGESTING",
-        "app_shape": "",
+        "app_shape": str(getattr(v0_contract, "app_shape", "") or ""),
         # 项目规模 / 质量分级在多轮对话一开始由用户选择；旧客户端未传时
         # 仍回退到契约确认阶段。
         "quality_tier": request.quality_tier or "",
@@ -1357,7 +1414,7 @@ def _initial_state(active: ActiveArchitectRun, bundle: Any) -> dict[str, Any]:
             else {}
         ),
         "skeleton_mode": False,
-        "slots": {},
+        "slots": dict(v0_slots),
         "confidence_score": 0.0,
         "missing_slots": [],
         "adopt_suggestions": False,

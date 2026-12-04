@@ -106,7 +106,8 @@ def start_architect() -> tuple[str, dict[str, Any], int]:
         "tenantId": "tenant_e2e",
         "projectId": f"project_{run_id}",
         "projectName": "Fullstack E2E Check",
-        "source": {"files": SOURCE_FILES},
+        # source.files 会让确定性判定落到 EXISTING_SOURCE，fullstack
+        # CodeGen 随即被 422 拒绝；源码只在全栈请求里回传。
         "uiHistory": [{"role": "user", "content": USER_PROMPT}],
         "options": {
             "llmProvider": "mock",
@@ -199,6 +200,7 @@ def start_fullstack(run_id: str, contract: dict[str, Any]) -> dict[str, Any]:
         "contractId": contract["contractId"],
         "contract": contract,
         "source": {"files": SOURCE_FILES},
+        "visualDocument": base.freeze_contract_visual_document(contract),
         "options": {"verifyBuild": True, "restartSandbox": True},
     }
     _, terminal = base.read_sse(base.FULLSTACK_PATH, payload, timeout=300)

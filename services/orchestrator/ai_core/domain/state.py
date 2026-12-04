@@ -260,6 +260,8 @@ class ArchitectState(TypedDict, total=False):
     output_phase: str
     visual_document: dict[str, Any]
     visual_delta: dict[str, Any]
+    # BACKEND_BINDING 复用的最近一次已确认 V0 契约（确定性装配）。
+    base_contract: dict[str, Any]
     ui_history: list[dict[str, Any]]
     # 快照保存生成的项目全局摘要 + 本次快照改动说明。
     project_summary: str
@@ -291,6 +293,8 @@ class ArchitectState(TypedDict, total=False):
     questions: list[dict[str, Any]]
     # 仅由用户在澄清 API 显式 adoptSuggestions=true 写入；AI 无权置位。
     adopt_suggestions: bool
+    # 澄清回答已补齐必需槽位：下一轮跳过重复 LLM 分析。
+    skip_analyze: bool
     analysis: dict[str, Any]
     retrieved_chunks: list[dict[str, Any]]
     clarification: dict[str, Any]

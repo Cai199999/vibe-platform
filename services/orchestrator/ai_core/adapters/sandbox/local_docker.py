@@ -177,6 +177,10 @@ class LocalDockerSandbox(SandboxProvider):
 
         client = self._require_client()
         container = None
+        npm_cache = str(self.settings.sandbox_npm_cache_volume or "").strip()
+        volumes = (
+            {npm_cache: {"bind": "/root/.npm", "mode": "rw"}} if npm_cache else None
+        )
         try:
             container = client.containers.create(
                 image=self.settings.sandbox_image,
@@ -184,6 +188,7 @@ class LocalDockerSandbox(SandboxProvider):
                 detach=True,
                 working_dir=self.settings.sandbox_workdir,
                 environment=env,
+                volumes=volumes,
                 # 只暴露 127.0.0.1，避免沙盒预览直接暴露到局域网。
                 ports={
                     f"{self.settings.sandbox_dev_port}/tcp": ("127.0.0.1", host_port),
@@ -284,6 +289,10 @@ class LocalDockerSandbox(SandboxProvider):
 
         client = self._require_client()
         container = None
+        npm_cache = str(self.settings.sandbox_npm_cache_volume or "").strip()
+        volumes = (
+            {npm_cache: {"bind": "/root/.npm", "mode": "rw"}} if npm_cache else None
+        )
         try:
             container = client.containers.create(
                 image=self.settings.sandbox_image,
@@ -291,6 +300,7 @@ class LocalDockerSandbox(SandboxProvider):
                 detach=True,
                 working_dir=self.settings.sandbox_workdir,
                 environment=env,
+                volumes=volumes,
                 command=["sh", "-lc", start_command],
                 ports={
                     f"{self.settings.sandbox_dev_port}/tcp": ("127.0.0.1", host_port),
@@ -888,9 +898,10 @@ class LocalDockerSandbox(SandboxProvider):
             # 全栈生成会新增后端依赖（例如 multer）：先装根项目，再装
             # server/，否则容器重启后 Node 会因 ERR_MODULE_NOT_FOUND 起不来。
             install_command = (
-                "npm install --no-audit --no-fund && "
+                "npm install --prefer-offline --no-progress --no-audit --no-fund && "
                 "if [ -f server/package.json ]; then "
-                "(cd server && npm install --no-audit --no-fund); fi"
+                "(cd server && npm install --prefer-offline --no-progress "
+                "--no-audit --no-fund); fi"
             )
             command = f"timeout {timeout}s sh -c {shlex.quote(install_command)}"
         else:

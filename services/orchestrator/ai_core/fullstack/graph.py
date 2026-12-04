@@ -62,6 +62,7 @@ from ai_core.domain.fullstack import FullstackRunOptions
 from ai_core.domain.visual_document import VisualDocument
 from ai_core.fullstack.coders import (
     GeneratedBundle,
+    ensure_dev_runner_files,
     generate_backend_bundle,
     generate_dba_bundle,
     generate_frontend_bundle,
@@ -252,6 +253,17 @@ class FullstackBuildError(FullstackGenerationError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, node="BuildVerifier")
+
+
+class FullstackSandboxError(FullstackGenerationError):
+    """沙盒重启 / 开发服务器启动失败：环境问题，不能触发代码澄清。"""
+
+    code = "FULLSTACK_SANDBOX_UNAVAILABLE"
+    failure_kind = "ENVIRONMENT"
+    defect_kind = None
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, node="SandboxRestart")
 
 
 class FullstackConsistencyError(FullstackGenerationError):
@@ -753,6 +765,17 @@ class FullstackGraphRunner:
                     authoritative_db_js=self._read_optional(sandbox_id, "server/db.js"),
                 )
                 usage_total = _merge_usage(usage_total, bundle.metadata.get("usage"))
+            # backend 模式不跑 FrontendCoder：若根 dev 脚本仍是纯 vite，
+            # Express 不会启动，重启探活 /api/health 必然超时。
+            dev_runner = ensure_dev_runner_files(
+                self._read_optional(sandbox_id, "package.json")
+            )
+            if dev_runner:
+                bundle = GeneratedBundle(
+                    files={**bundle.files, **dev_runner},
+                    summary=bundle.summary,
+                    metadata=bundle.metadata,
+                )
             try:
                 files = self._write_bundle(state, bundle)
             except ApplierSafetyBlock as exc:
@@ -2058,9 +2081,7 @@ class FullstackGraphRunner:
                 )
                 return {"warnings": warnings, "quality_tier": policy.tier}
             self._node_failed("SandboxRestart", state, exc)
-            raise FullstackGenerationError(
-                f"沙盒重启失败: {exc}", node="SandboxRestart"
-            ) from exc
+            raise FullstackSandboxError(f"沙盒重启失败: {exc}") from exc
         self._emit(
             "fullstack.sandbox.ready",
             {
@@ -2358,6 +2379,7 @@ __all__ = [
     "FullstackConsistencyError",
     "FullstackGenerationError",
     "FullstackQualityEnvironmentError",
+    "FullstackSandboxError",
     "FullstackGraphRunner",
     "FullstackState",
     "NODE_LABELS",

@@ -54,7 +54,8 @@ from ai_core.a2a import A2A_LOG, build_feedback
 from ai_core.ports.checkpoint import CheckpointerProvider
 from ai_core.agent.events import EventSink, NullEventSink
 from ai_core.agent.memory import IntentClassifier, compress_architect_history
-from ai_core.architect.confidence import apply_confidence_guard
+from ai_core.architect.binding import build_binding_draft
+from ai_core.architect.confidence import apply_confidence_guard, missing_slots_for
 from ai_core.architect.contract import (
     assemble_contract,
     draft_from_dict,
@@ -492,6 +493,12 @@ class ArchitectGraphRunner:
     # --------------------------------------------------------
     def _ingest_context(self, state: ArchitectState) -> dict[str, Any]:
         self._check_cancelled()
+        # 用户目标里显式写出的实体 / 数据库直接预填槽位，减少一次
+        # “模型再问一遍已知事实”的澄清往返。已有槽位优先，不覆盖。
+        prefill = _prefill_slots_from_goal(
+            latest_user_text(state.get("ui_history") or [])
+        )
+        slots = {**prefill, **dict(state.get("slots") or {})}
         self._emit(
             "architect.context.ingested",
             {
@@ -503,10 +510,24 @@ class ArchitectGraphRunner:
             },
             dedupe_key=f"architect.context.ingested:{state['run_id']}",
         )
-        return {"status": "ANALYZING"}
+        return {
+            "status": "ANALYZING",
+            **({"slots": slots} if prefill else {}),
+        }
 
     def _retrieve_knowledge(self, state: ArchitectState) -> dict[str, Any]:
         self._check_cancelled()
+        # BACKEND_BINDING 的唯一事实源是冻结虚拟树 + V0 契约；没有用户
+        # 文档时跳过全局知识库检索，避免为确定性装配白付一次 RAG。
+        if str(
+            state.get("output_phase") or "FULL"
+        ) == "BACKEND_BINDING" and not state.get("knowledge_documents"):
+            self._emit(
+                "architect.rag.skipped",
+                {"reason": "backend_binding_uses_frozen_visual"},
+                dedupe_key=f"architect.rag.skipped:{state['run_id']}",
+            )
+            return {"retrieved_chunks": []}
         query = _rag_query(state)
         top_k = max(1, int(state.get("rag_top_k") or 5))
         # 用户上传文档优先：它们是本次项目的直接事实，先于通用规范。
@@ -618,6 +639,60 @@ class ArchitectGraphRunner:
     # --------------------------------------------------------
     def _architect_analyze(self, state: ArchitectState) -> dict[str, Any]:
         self._check_cancelled()
+        # 澄清回答已确定性写入 slots 且必需槽位齐全时，不再重复调用 LLM：
+        # 用户回答就是权威事实，重新分析只会增加一次秒级到分钟级的往返。
+        shape = str(state.get("app_shape") or "")
+        phase = str(state.get("output_phase") or "FULL")
+        round_no = int(state.get("round") or 0)
+        # BACKEND_BINDING 已有冻结虚拟树、V0 契约与槽位：不再调用 LLM 分析，
+        # 直接进入确定性装配。只有缺少 V0 快照（旧客户端 / 跨实例）时才
+        # 回退正常分析；V0 仍需保留分析轮次，避免视觉结构被脑补。
+        force_draft = phase == "BACKEND_BINDING" and (
+            round_no >= 1 or bool(state.get("base_contract"))
+        )
+        if (state.get("skip_analyze") or force_draft) and shape:
+            slots = dict(state.get("slots") or {})
+            missing = (
+                []
+                if force_draft
+                else missing_slots_for(
+                    shape,
+                    slots,
+                    project_mode=str(state.get("project_mode") or "NEW_PROJECT"),
+                    output_phase=phase,
+                )
+            )
+            if not missing:
+                round_no = int(state.get("round") or 0)
+                self._emit(
+                    "architect.analysis.completed",
+                    {
+                        "round": round_no,
+                        "appShape": shape,
+                        "confidenceScore": 1.0,
+                        "threshold": float(state.get("threshold") or 0.85),
+                        "missingSlots": [],
+                        "reasons": ["澄清回答已补齐全部必需槽位，跳过重复分析"],
+                    },
+                    dedupe_key=f"architect.analysis:{state['run_id']}:{round_no}",
+                )
+                return {
+                    "app_shape": shape,
+                    "slots": slots,
+                    "missing_slots": [],
+                    "questions": [],
+                    "confidence_score": 1.0,
+                    "analysis": {
+                        "app_shape": shape,
+                        "confidence_score": 1.0,
+                        "missing_slots": [],
+                        "slots": slots,
+                        "assumptions": [],
+                        "reasoning": "澄清回答已补齐必需槽位，跳过重复分析。",
+                    },
+                    "status": "ANALYZING",
+                    "skip_analyze": False,
+                }
         context = _context_from_state(state)
         analysis = self._llm.analyze(context)
         self._check_cancelled()
@@ -792,6 +867,15 @@ class ArchitectGraphRunner:
             )
             history.append({"role": "user", "content": comment})
 
+        shape = str(slots.get("app.shape") or state.get("app_shape") or "")
+        skip_analyze = False
+        if shape:
+            skip_analyze = not missing_slots_for(
+                shape,
+                slots,
+                project_mode=str(state.get("project_mode") or "NEW_PROJECT"),
+                output_phase=str(state.get("output_phase") or "FULL"),
+            )
         return {
             "slots": slots,
             "asked_slots": asked,
@@ -800,6 +884,7 @@ class ArchitectGraphRunner:
             "round": int(state.get("round") or 0) + 1,
             "questions": [],
             "adopt_suggestions": bool(answers.get("adopt_suggestions")),
+            "skip_analyze": skip_analyze,
             "status": "ANALYZING",
         }
 
@@ -925,7 +1010,34 @@ class ArchitectGraphRunner:
             )
         else:
             context = _context_from_state(state)
-            draft = self._llm.draft_contract(context)
+            draft = None
+            if str(state.get("output_phase") or "FULL") == "BACKEND_BINDING":
+                candidate = build_binding_draft(
+                    context, state.get("base_contract") or {}
+                )
+                if candidate is not None:
+                    report = validate_draft(
+                        str(state.get("app_shape") or ""),
+                        candidate,
+                        project_mode=str(state.get("project_mode") or "NEW_PROJECT"),
+                        output_phase="BACKEND_BINDING",
+                    )
+                    if report.valid:
+                        draft = candidate
+                        self._emit(
+                            "architect.binding.deterministic",
+                            {
+                                "runId": state.get("run_id"),
+                                "apiRoutes": len(candidate.api_routes),
+                                "interactions": len(candidate.component_interactions),
+                            },
+                            dedupe_key=(
+                                f"architect.binding.deterministic:"
+                                f"{state.get('run_id')}"
+                            ),
+                        )
+            if draft is None:
+                draft = self._llm.draft_contract(context)
         self._check_cancelled()
         contract_id = state.get("contract_id") or f"ctr_{uuid.uuid4().hex[:20]}"
         self._emit(
@@ -1967,6 +2079,42 @@ def _has_semantic_review_packet(state: ArchitectState) -> bool:
         for item in (state.get("ui_history") or [])
         if isinstance(item, dict)
     )
+
+
+_ENTITY_TOKEN_RE = re.compile(r"([A-Z][A-Za-z0-9_]*)\s*[（(]([^()（）]{1,300})[)）]")
+
+
+def _prefill_slots_from_goal(text: str) -> dict[str, str]:
+    """从用户目标里抽取显式写出的实体 / 数据库 / 流程。
+
+    只处理“核心实体 Task(id, title)”这类无歧义声明；推断不出的内容
+    仍交给 Architect 分析，避免确定性预填反而误导模型。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return {}
+    slots: dict[str, str] = {}
+    entity_lines = [line for line in re.split(r"[\n。]", raw) if "实体" in line]
+    if entity_lines:
+        pairs = _ENTITY_TOKEN_RE.findall("。".join(entity_lines))
+        if pairs:
+            slots["data.entities"] = "；".join(
+                f"{name}({fields.strip()})" for name, fields in pairs[:6]
+            )
+    flow = re.search(r"(?:业务流程|关键流程|流程|交互)[：:\s]*([^\n。]{3,240})", raw)
+    if flow:
+        slots["business.key_flows"] = flow.group(1).strip()
+    elif "->" in raw or "→" in raw:
+        sentence = re.split(r"[\n。]", raw, maxsplit=1)[0]
+        if "->" in sentence or "→" in sentence:
+            slots["business.key_flows"] = sentence.strip()[:240]
+    database = re.search(r"\b(MySQL|PostgreSQL|Postgres|SQLite)\b", raw, re.IGNORECASE)
+    if database:
+        engine = database.group(1).lower()
+        slots["database.engine"] = (
+            "postgresql" if engine.startswith("postgres") else engine
+        )
+    return slots
 
 
 def _context_from_state(state: ArchitectState) -> ArchitectContext:

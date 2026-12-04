@@ -208,3 +208,27 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 全栈失败澄清改为非终态 `AWAITING_CLARIFICATION`：发 `fullstack.clarification.required`，SSE 保持。`CODE` 失败回答后从 LangGraph checkpoint 断点恢复（`update_state` + `invoke(None)`），状态 `RUNNING`、发 `fullstack.resumed`，澄清注入 LLM BackendCoder 修复 Prompt；`CheckpointResumeTest` 验证 DBACoder 只跑 1 次、BackendCoder 失败后继续、只澄清 1 次。`CONTRACT` 失败回答后转 `HANDOFF_TO_ARCHITECT`，发 `fullstack.clarification.answered` + 终态 `fullstack.failed`（带 `revisionPrompt`），前端自动回 Architect 修订。live HTTP 恢复受 sandbox 启动超时阻塞，未完成。
 - 仍缺：canary 分桶未覆盖 `base_run_id` 缺失的流程（同任务出现两个 key），后续改用 `projectId`。
 - 今日固化：`docs/memory/2026-12-03_contract_clarification_fullstack_resume.md`。
+
+## 2026-12-04 · 遗留问题复盘与修复
+- 全栈澄清弹窗按 `failureKind` 分流：CODE 显示“同一 Run 内继续修复”，CONTRACT 才回到契约；新增组件渲染测试。
+- canary 分桶改为无条件使用 `project_id`，V0 与 BACKEND_BINDING 不再因缺 `base_run_id` 落两个桶。
+- live HTTP 断点恢复打通：`read_sse` 支持暂停事件；新增 `scripts/fullstack_clarification_live_check.py`；实测 CODE → 澄清 → 恢复 → SUCCEEDED，DBACoder 只跑 1 次（32.8s）。
+- 修复沙盒重启失败被误判为 CODE：新增 `FullstackSandboxError`（ENVIRONMENT），不再触发无关澄清。
+- backend 模式重启探活已修复：BackendCoder 落盘前调用 `ensure_dev_runner_files`，纯 `vite` 的根 `dev` 改为 `node scripts/dev.mjs`（自定义命令不动，幂等）；live 在 `restartSandbox=true` 下恢复后 SUCCEEDED，`/api/health` 正常。
+- 全栈澄清弹窗已覆盖 Visual CodeGen 主路径（共享 `FullstackClarification`），错误卡片按 `failureKind` 分流。
+- 旧全栈 E2E 修复：Architect 不带 `source.files`，契约 DRAFT 虚拟树先冻结；`fullstack_generation_e2e_test.py` 34s 全通过。
+- 浏览器 E2E 实拍通过：`scripts/fullstack_clarification_ui_e2e.mjs`（V0→冻结→BACKEND_BINDING→CODE 弹窗→BFF 回答→恢复 SUCCEEDED）。
+- BFF 新增 `GET /api/v1/runs/{id}/fullstack/events/stream`，重启后补 `fullstack.failed`；前端重连已切换。
+- canary：真实 `FlywheelService` 集成测试验证同一 projectId 两阶段同候选、台账 key=projectId；真实百分比实验未跑（线上仅 ROLLED_BACK 候选）。
+- 验证：Python 89 项、前端 112 项 + build、BFF 54 项、HTTP/浏览器 E2E 全过。详见 `docs/memory/2026-12-04_review_blockers_and_fixes.md`。
+
+## 2026-12-04 · 全栈生成延迟优化
+- 真实模型 G1 todo 从基线 **520s / ¥0.25** 优化到 **P50 306s / ¥0.05**（3 次：250.7 / 306.1 / 619.1s；最好 250.7s）。
+- 绑定阶段改为**确定性装配 + LLM 兜底**：复用最近 VISUAL_V0 契约的 components/sample_data 生成 DDL、CRUD 路由与交互；中文组件名映射 ASCII 表名；校验/审计失败才回退 LLM。绑定稳定在 94–103s。
+- 澄清回答后跳过重复 LLM 分析；BACKEND_BINDING 一轮澄清后直接起草；V0/绑定使用分阶段紧凑 JSON schema，禁止模型输出随后丢弃的 visual_document / 前端结构。
+- `npm install --prefer-offline`，BuildVerifier 43s→33s。
+- 继续优化：JSON 括号配对截取、目标实体/数据库预填、绑定跳过 RAG 与 analyze、跨沙盒 npm 缓存卷。绑定服务端降到 **17–25s**，CodeGen 热缓存 **36.6s**，最好一次 **218.1s**。
+- 200s 仍未稳定达成：V0 起草 77–444s（DeepSeek 解码波动）与冻结后 UI 导航等待是剩余方差；需更快模型/网关。
+- 验证：fullstack + architect + v0 + binding + latency helpers + canary **157 项通过**。详见 `docs/memory/2026-12-04_fullstack_latency_200s.md`。
+- 2026-12-04 续：DeepSeek 余额恢复后真实样本 #1 通过 **323.3s**；#2 因冻结后绑定 Run 未启动而超时。mock 同代码也间歇失败，确认是**冻结→工作台→绑定启动的 UI 竞态**（约一半概率），不是模型问题；相关自动启动/开面板尝试未稳定，已回退。该竞态是当前速度测量头号阻塞。
+- 今日工作汇总：`docs/memory/2026-12-04_day_summary.md`。

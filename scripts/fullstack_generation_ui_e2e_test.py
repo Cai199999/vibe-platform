@@ -94,6 +94,12 @@ def drive_to_confirmed_contract(page, active) -> None:
 
     expect(contract.first).to_be_visible(timeout=60_000)
     expect(panel.locator(".architect-status")).to_contain_text("等待确认")
+    # 质量分级不可跳过；未选择时确认按钮保持 disabled。
+    tier_group = panel.locator("[data-quality-tier]")
+    if tier_group.count() > 0:
+        checked = tier_group.locator('input[type="radio"]:checked')
+        if checked.count() == 0:
+            tier_group.locator('input[value="L2_STANDARD"]').check()
     panel.get_by_role("button", name="确认契约，进入生成").click()
     expect(panel.locator(".architect-status")).to_contain_text("已确认", timeout=60_000)
     expect(panel.locator(".architect-outcome.is-success")).to_be_visible(timeout=30_000)

@@ -97,6 +97,24 @@ public class RunController {
     }
 
     /**
+     * 全栈 Run 断线重放：澄清暂停 / 刷新后按 afterSeq 继续订阅。
+     *
+     * <p>使用全栈专用事件流，进程重启后补 {@code fullstack.failed}
+     * 终态，而不是通用 Run 的 {@code run.failed}。</p>
+     */
+    @GetMapping(
+            value = "/{runId}/fullstack/events/stream",
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE
+    )
+    public Flux<ServerSentEvent<String>> streamFullstackEvents(
+            @PathVariable String runId,
+            @RequestParam(name = "afterSeq", required = false) Integer afterSeq,
+            @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId
+    ) {
+        return runStreamService.replayFullstack(runId, afterSeq, lastEventId);
+    }
+
+    /**
      * 提交澄清答案；AI Core 后台恢复状态机并返回 202。
      */
     @PostMapping("/{runId}/clarifications/{clarificationId}/answers")

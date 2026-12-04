@@ -105,7 +105,18 @@ def _output_phase_block(phase: str) -> str:
             '- 页面跳转 interaction 使用 action="navigate"，targetPageId '
             "指向 frontend_routes 中的页面 path；\n"
             "- 输出预算：contract_markdown ≤ 1200 字，components ≤ 24 项，"
-            "frontend_routes ≤ 5 项，page_layout ≤ 7 项；禁止输出重复章节。"
+            "frontend_routes ≤ 5 项，page_layout ≤ 7 项；禁止输出重复章节。\n"
+            "- V0 输出预算（硬约束，覆盖上文格式）：contract_markdown ≤ 500 字，"
+            "只写目标 / 页面结构 / 假设三节；components ≤ 12 项；"
+            "每个 description ≤ 30 字；sample_data 最多 2 条；"
+            "implementation_path 每项 ≤ 2 个 task；assumptions ≤ 3 条。\n"
+            "- V0 输出字段（覆盖上文 schema）：只输出 contract_markdown / "
+            "tech_stack / frontend_routes / page_layout / components / "
+            "implementation_path / assumptions / include_ai_capability / "
+            "skeleton_mode；以下必须严格为空：api_routes=[]、"
+            'database_ddl=""、relations=[]、component_interactions=[]、'
+            "visual_document={}、ui_logic=[]、frontend_data_model=[]、"
+            "script_spec={}；禁止输出任何节点树或页面 JSON。"
         )
     if phase == "BACKEND_BINDING":
         return (
@@ -122,7 +133,17 @@ def _output_phase_block(phase: str) -> str:
             "- 只基于冻结 VisualDocument 与 visualDelta 生成 "
             "api_routes / database_ddl / relations / component_interactions；\n"
             "- 不要询问页面布局、视觉风格或重新生成前端骨架；\n"
-            "- relations 的 parent_key / foreign_key 必须引用 DDL 中真实存在的列。"
+            "- relations 的 parent_key / foreign_key 必须引用 DDL 中真实存在的列；\n"
+            "- 输出预算（硬约束，覆盖上文格式）：contract_markdown ≤ 600 字，"
+            "只写后端 / 数据 / 接口与验收；component_interactions 总条数 "
+            "≤ 20；implementation_path 每项 ≤ 2 个 task；assumptions ≤ 3 条。\n"
+            "- 输出字段（覆盖上文 schema）：只输出 contract_markdown / "
+            "tech_stack / api_routes / database_ddl / relations / "
+            "component_interactions / frontend_routes（≤1 条） / "
+            "implementation_path / assumptions / include_ai_capability；"
+            "以下必须严格为空：visual_document={}、page_layout=[]、"
+            "components=[]、ui_logic=[]、frontend_data_model=[]、"
+            "script_spec={}；禁止复述前端结构、视觉描述或交互清单。"
         )
     return ""
 
@@ -1126,6 +1147,105 @@ class MockArchitectLLM(ArchitectLLM):
 # ------------------------------------------------------------
 # DeepSeek
 # ------------------------------------------------------------
+def _contract_json_format_block(phase: str) -> str:
+    """按产出阶段给出 JSON 字段清单，避免模型输出随后会被丢弃的字段。"""
+    if phase == "VISUAL_V0":
+        return (
+            "只输出一个 JSON 对象，不要 Markdown 围栏。格式：\n"
+            '{"contract_markdown":"Markdown 契约","tech_stack":{},'
+            '"frontend_routes":[{"path":"/","name":"页面名","description":""}],'
+            '"page_layout":[{"region":"header|main|sidebar|footer","title":"",'
+            '"description":""}],"components":[{"name":"","role":"","page":"/",'
+            '"region":"main","description":"","sample_data":[{"字段":"值"}],'
+            '"fields":["字段名"],"is_placeholder":false}],'
+            '"implementation_path":[{"phase":"","title":"","tasks":[]}],'
+            '"assumptions":[],"include_ai_capability":false,"skeleton_mode":false}\n'
+            "禁止输出 visual_document / api_routes / database_ddl / relations / "
+            "component_interactions / ui_logic / frontend_data_model / "
+            "script_spec；这些字段即使输出也会被平台丢弃。\n"
+        )
+    if phase == "BACKEND_BINDING":
+        return (
+            "只输出一个 JSON 对象，不要 Markdown 围栏。格式：\n"
+            '{"contract_markdown":"Markdown 契约","tech_stack":{},'
+            '"api_routes":[{"method":"GET","path":"/api/v1/...","request":"",'
+            '"response":"","description":"","auth_required":true}],'
+            '"database_ddl":"SQL 字符串","relations":[{"parent_table":"",'
+            '"child_table":"","foreign_key":"","type":"one_to_many","alias":""}],'
+            '"component_interactions":[{"component":"","event":"",'
+            '"api_route":"","logic":""}],"frontend_routes":[{"path":"/",'
+            '"name":"","description":""}],"implementation_path":[{"phase":"",'
+            '"title":"","tasks":[]}],"assumptions":[],'
+            '"include_ai_capability":false}\n'
+            "禁止输出 visual_document / page_layout / components / ui_logic / "
+            "frontend_data_model / script_spec；页面结构与组件已由冻结虚拟树确定。\n"
+        )
+    return (
+        "只输出一个 JSON 对象，不要 Markdown 围栏。格式：\n"
+        '{"contract_markdown":"完整 Markdown 契约","tech_stack":{},'
+        '"api_routes":[{"method":"GET","path":"/api/v1/...",'
+        '"request":"","response":"","description":"","auth_required":true}],'
+        '"database_ddl":"SQL 字符串","relations":[{"parent_table":"users",'
+        '"child_table":"resumes","foreign_key":"user_id",'
+        '"type":"one_to_many","alias":""}],"component_interactions":'
+        '[{"component":"","event":"","api_route":"","logic":""}],'
+        '"frontend_routes":[{"path":"/","name":"页面名","description":""}],'
+        '"page_layout":[{"region":"header|main|sidebar|footer","title":"",'
+        '"description":""}],"components":[{"name":"","role":"",'
+        '"page":"/","region":"main","description":"",'
+        '"sample_data":[{"字段":"示例值"}],"fields":["字段名"],'
+        '"is_placeholder":false}],'
+        '"visual_document":{"schemaVersion":"1.0","docId":"vdoc_...",'
+        '"projectId":"","revision":0,"status":"DRAFT","title":"",'
+        '"designTokens":{},"root":{"id":"nd_...","type":"page",'
+        '"name":"页面","props":{},"layout":{"display":"block"},'
+        '"style":{"tokenRefs":[],"className":"","tailwind":[]},'
+        '"children":[],"repeat":null,"semantics":{}, "a11y":{},'
+        '"state":{},"codegen":{},"provenance":{},"locked":false},'
+        '"interactions":[],"bindings":[],"review":{},"metadata":{}},'
+        '"ui_logic":[{}],"frontend_data_model":[{}],"script_spec":{},'
+        '"implementation_path":[{"phase":"","title":"","tasks":[]}],'
+        '"assumptions":[],"include_ai_capability":false,'
+        '"skeleton_mode":false}\n'
+    )
+
+
+def _offline_visual_block(phase: str) -> str:
+    if phase == "VISUAL_V0":
+        return (
+            "【离线优先 · VISUAL_V0】\n"
+            "- 不要输出 visual_document；平台会根据 frontend_routes / "
+            "page_layout / components 确定性生成虚拟树。\n"
+        )
+    if phase == "BACKEND_BINDING":
+        return (
+            "【离线优先 · BACKEND_BINDING】\n"
+            "- visual_document 必须输出空对象 {}；页面结构与组件已由冻结"
+            "虚拟树确定，禁止重新设计。\n"
+        )
+    return (
+        "【离线优先 · 最高优先级】\n"
+        "- visual_document 是前端第一阶段唯一产物，必须是完整合法的 "
+        "VisualDocument JSON；严禁在其中输出 React / JSX / HTML / "
+        "TypeScript / 组件源码字符串；\n"
+        '- 视觉树必须有且只有一个 type="page" 根节点；所有节点 id 使用 '
+        "nd_ 开头，children 表达嵌套顺序；style.tailwind 暂存 Tailwind "
+        "类名占位，禁止 x / y / absoluteX 等像素坐标；\n"
+        "- 节点 type 只能取 page/section/container/grid/stack/text/button/"
+        "input/image/list/table/form/modal/component；非容器不得有 children；"
+        "只有 list/table 可以写 repeat；repeat.source 可以暂未绑定，"
+        "但冻结进入 CodeGen 前必须由业务审查补齐 binding；\n"
+        "- 页面布局必须体现 header / sidebar / main 的层级关系；"
+        "组件清单里的每个业务组件都必须在 visual_document 中有对应节点；"
+        "没有明确交互时 interactions / bindings 可以为空；\n"
+        "- skeleton_mode=true 时，visual_document 只能包含一个"
+        "“待定区域”占位容器及其说明文本，禁止生成登录、表单、表格等"
+        "用户未明确要求的业务节点；\n"
+        "- 如果 visual_document 缺失或不符合 Schema，契约会被确定性校验"
+        "打回修复，不能进入用户确认。\n\n"
+    )
+
+
 class DeepSeekArchitectLLM(ArchitectLLM):
     """DeepSeek Chat 实现。"""
 
@@ -1332,51 +1452,8 @@ class DeepSeekArchitectLLM(ArchitectLLM):
             f"{_stack_capabilities_block()}\n"
             "- 每个关键组件/接口必须能追溯到业务目标或验收标准；"
             "无法追溯的组件删除或标记为 placeholder。\n\n"
-            "只输出一个 JSON 对象，不要 Markdown 围栏。格式：\n"
-            '{"contract_markdown":"完整 Markdown 契约","tech_stack":{},'
-            '"api_routes":[{"method":"GET","path":"/api/v1/...",'
-            '"request":"","response":"","description":"","auth_required":true}],'
-            '"database_ddl":"SQL 字符串","relations":[{"parent_table":"users",'
-            '"child_table":"resumes","foreign_key":"user_id",'
-            '"type":"one_to_many","alias":""}],"component_interactions":'
-            '[{"component":"","event":"","api_route":"","logic":""}],'
-            '"frontend_routes":[{"path":"/","name":"页面名","description":""}],'
-            '"page_layout":[{"region":"header|main|sidebar|footer","title":"",'
-            '"description":""}],"components":[{"name":"","role":"",'
-            '"page":"/","region":"main","description":"",'
-            '"sample_data":[{"字段":"示例值"}],"fields":["字段名"],'
-            '"is_placeholder":false}],'
-            '"visual_document":{"schemaVersion":"1.0","docId":"vdoc_...",'
-            '"projectId":"","revision":0,"status":"DRAFT","title":"",'
-            '"designTokens":{},"root":{"id":"nd_...","type":"page",'
-            '"name":"页面","props":{},"layout":{"display":"block"},'
-            '"style":{"tokenRefs":[],"className":"","tailwind":[]},'
-            '"children":[],"repeat":null,"semantics":{}, "a11y":{},'
-            '"state":{},"codegen":{},"provenance":{},"locked":false},'
-            '"interactions":[],"bindings":[],"review":{},"metadata":{}},'
-            '"ui_logic":[{}],"frontend_data_model":[{}],"script_spec":{},'
-            '"implementation_path":[{"phase":"","title":"","tasks":[]}],'
-            '"assumptions":[],"include_ai_capability":false,'
-            '"skeleton_mode":false}\n\n'
-            "【离线优先 · 最高优先级】\n"
-            "- visual_document 是前端第一阶段唯一产物，必须是完整合法的 "
-            "VisualDocument JSON；严禁在其中输出 React / JSX / HTML / "
-            "TypeScript / 组件源码字符串；\n"
-            '- 视觉树必须有且只有一个 type="page" 根节点；所有节点 id 使用 '
-            "nd_ 开头，children 表达嵌套顺序；style.tailwind 暂存 Tailwind "
-            "类名占位，禁止 x / y / absoluteX 等像素坐标；\n"
-            "- 节点 type 只能取 page/section/container/grid/stack/text/button/"
-            "input/image/list/table/form/modal/component；非容器不得有 children；"
-            "只有 list/table 可以写 repeat；repeat.source 可以暂未绑定，"
-            "但冻结进入 CodeGen 前必须由业务审查补齐 binding；\n"
-            "- 页面布局必须体现 header / sidebar / main 的层级关系；"
-            "组件清单里的每个业务组件都必须在 visual_document 中有对应节点；"
-            "没有明确交互时 interactions / bindings 可以为空；\n"
-            "- skeleton_mode=true 时，visual_document 只能包含一个"
-            "“待定区域”占位容器及其说明文本，禁止生成登录、表单、表格等"
-            "用户未明确要求的业务节点；\n"
-            "- 如果 visual_document 缺失或不符合 Schema，契约会被确定性校验"
-            "打回修复，不能进入用户确认。\n\n"
+            f"{_contract_json_format_block(context.output_phase)}\n"
+            f"{_offline_visual_block(context.output_phase)}\n"
             "【防脑补铁律 · 最高优先级】\n"
             "- components 只能来自历史对话或 slots 中用户明确说出的业务名词与"
             "动作；禁止自行补出 LoginForm、ResumeUploader、JDdetail、数据表格等"
@@ -1943,6 +2020,35 @@ def _truncate_text(text: str, limit: int) -> str:
     return f"{value[:limit]}\n...[已截断，共 {len(value)} 字符]"
 
 
+def _balanced_json_object(text: str) -> str:
+    """截取第一个完整的 JSON 对象，忽略其后的解释文字 / 第二个对象。"""
+    start = text.find("{")
+    if start < 0:
+        return ""
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    return ""
+
+
 def _extract_json(raw: str) -> dict[str, Any]:
     text = raw.strip()
     if text.startswith("```"):
@@ -1951,12 +2057,13 @@ def _extract_json(raw: str) -> dict[str, Any]:
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start < 0 or end <= start:
+        # JSON Output 模式下偶发尾部解释文字；按括号配对取第一个完整对象，
+        # 比 first-{ / last-} 更不容易把字符串内的 } 当成结尾。
+        candidate = _balanced_json_object(text)
+        if not candidate:
             raise ArchitectLLMError("模型未返回 JSON 对象")
         try:
-            payload = json.loads(text[start : end + 1])
+            payload = json.loads(candidate)
         except json.JSONDecodeError as exc:
             raise ArchitectLLMError(f"模型 JSON 解析失败: {exc}") from exc
     if not isinstance(payload, dict):
