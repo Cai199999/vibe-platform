@@ -274,3 +274,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 统一决策台账：`ai_core/decisions` 哈希链 JSONL（按租户），API 查询/校验/汇总；飞轮晋级与回滚、回归阻塞自动落账，篡改可定位。
 - OTel：BFF Micrometer Tracing + OTLP、Python FastAPI/httpx 自动埋点 + 沙盒方法 span；compose 新增 `otel-collector`（OTLP→JSONL）。实测 trace `cc2c7dff...` 同一 traceId 覆盖 java-bff、python-ai、sandbox.docker_version，共 10 span。
 - 验证：Python **1077**、BFF **61** 项测试通过；v1.5 **PROMOTED**，计划 15 DONE / 1 TODO。详见 `docs/memory/2026-12-05_flywheel_v1_5.md`。
+
+## 2026-12-05 · 飞轮 v1.6（A2A 运行时门禁）
+- `A2AFeedbackLog.publish` 接入允许矩阵：越权边抛 `A2AViolation`、不写入运行日志；补齐 `contract_validation` 边；开关 `A2A_RUNTIME_GATE_ENABLED` 默认开。
+- 拒绝写统一决策台账（`a2a_edge / DENY`）；新增 `/api/v1/internal/a2a/gate/check` 与 `/violations`。实测越权边 403、台账 `dec_995bed...` 校验通过。
+- 验证：Python **1082** 项通过；v1.6 **PROMOTED**，飞轮计划 **16/16 DONE**。
+- 下一步：需基于新的六目标复评信号重建计划，否则 `start_iteration` 返回 `LOOP_NO_READY_TASK`。详见 `docs/memory/2026-12-05_flywheel_v1_6.md`。

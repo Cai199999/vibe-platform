@@ -47,9 +47,7 @@ class A2AContractTests(unittest.TestCase):
             expected = fixture["expected"]
             self.assertEqual(result["stepCount"], expected["stepCount"], name)
             self.assertEqual(result["loops"], expected["loops"], name)
-            self.assertEqual(
-                result["terminalReason"], expected["terminalReason"], name
-            )
+            self.assertEqual(result["terminalReason"], expected["terminalReason"], name)
             self.assertEqual(result["errors"], expected.get("errors", []), name)
             if "warnings" in expected:
                 self.assertEqual(result["warnings"], expected["warnings"], name)
@@ -99,6 +97,12 @@ class A2AContractTests(unittest.TestCase):
                 "ConsistencyVerifier",
                 "Architect",
                 "contract_revision",
+                "REVISE_CONTRACT",
+            ),
+            (
+                "ConsistencyVerifier",
+                "Architect",
+                "contract_validation",
                 "REVISE_CONTRACT",
             ),
             (

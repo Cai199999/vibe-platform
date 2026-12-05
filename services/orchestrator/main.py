@@ -17,6 +17,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
 
+from ai_core.api.a2a_gate import router as a2a_gate_router
 from ai_core.api.architect import router as architect_router
 from ai_core.api.collaboration import router as collaboration_router
 from ai_core.api.decisions import router as decisions_router
@@ -101,6 +102,7 @@ _TRACER_PROVIDER = configure_tracing(app, settings)
 install_error_handlers(app)
 
 app.include_router(sandbox_router)
+app.include_router(a2a_gate_router)
 app.include_router(runs_router)
 app.include_router(direct_ops_router)
 app.include_router(architect_router)

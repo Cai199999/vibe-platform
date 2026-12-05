@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     flywheel_data_dir: str = "data/flywheel"
     # 统一决策审计台账：按租户追加 JSONL + 哈希链。
     decision_ledger_dir: str = "data/decisions"
+    # A2A 允许矩阵运行时门禁：越权边直接拒绝并写审计台账。
+    a2a_runtime_gate_enabled: bool = True
     # canary 初始流量百分比；候选必须人工审批后才能进入灰度。
     flywheel_canary_percent: int = 10
     # 仅评测用：强制指定候选 ID，跳过灰度分桶；默认空，不影响正常流量。

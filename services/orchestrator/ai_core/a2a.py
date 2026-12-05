@@ -14,13 +14,19 @@ BackendCoder / Architect 之间需要携带诊断、请求修复、回传修订�
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from ai_core.a2a_contract import A2AViolation, validate_a2a_feedback
+from ai_core.decisions import DECISION_A2A_EDGE, get_decision_ledger
+
 MAX_FEEDBACK_PER_RUN = 100
+MAX_VIOLATIONS = 200
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -87,17 +93,27 @@ def build_feedback(
 class A2AFeedbackLog:
     """按 run_id 保存反馈；只保留最近 ``MAX_FEEDBACK_PER_RUN`` 条。"""
 
-    def __init__(self, max_per_run: int = MAX_FEEDBACK_PER_RUN) -> None:
+    def __init__(
+        self,
+        max_per_run: int = MAX_FEEDBACK_PER_RUN,
+        *,
+        gate_enabled: bool | None = None,
+        decision_ledger: Any = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._max = max(1, int(max_per_run))
         self._by_run: dict[str, list[dict[str, Any]]] = {}
+        # None 表示跟随 settings（默认开启）；测试可显式关闭或注入台账。
+        self._gate_enabled = gate_enabled
+        self._ledger = decision_ledger
+        self._violations: list[dict[str, Any]] = []
 
     def publish(self, feedback: A2AFeedback | dict[str, Any]) -> dict[str, Any]:
-        item = (
-            feedback.to_dict()
-            if isinstance(feedback, A2AFeedback)
-            else dict(feedback)
-        )
+        item = self._item(feedback)
+        errors = self._gate_errors(item)
+        if errors:
+            violation = self._record_violation(item, errors)
+            raise A2AViolation(item, errors, violation)
         run_id = str(item.get("runId") or "")
         with self._lock:
             items = self._by_run.setdefault(run_id, [])
@@ -105,6 +121,97 @@ class A2AFeedbackLog:
             if len(items) > self._max:
                 del items[: len(items) - self._max]
         return item
+
+    def check(self, feedback: A2AFeedback | dict[str, Any]) -> dict[str, Any]:
+        """运行时门禁检查：不写入运行日志，被拒时记录审计台账。"""
+        item = self._item(feedback)
+        errors = self._gate_errors(item)
+        if not errors:
+            return {"allowed": True, "errors": [], "item": item}
+        violation = self._record_violation(item, errors)
+        return {"allowed": False, "errors": errors, "violation": violation}
+
+    def list_violations(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in reversed(self._violations[-limit:])]
+
+    def clear_violations(self) -> None:
+        with self._lock:
+            self._violations.clear()
+
+    @staticmethod
+    def _item(feedback: A2AFeedback | dict[str, Any]) -> dict[str, Any]:
+        return (
+            feedback.to_dict() if isinstance(feedback, A2AFeedback) else dict(feedback)
+        )
+
+    def _gate_on(self) -> bool:
+        if self._gate_enabled is not None:
+            return bool(self._gate_enabled)
+        try:
+            from ai_core.config import get_settings
+
+            return bool(getattr(get_settings(), "a2a_runtime_gate_enabled", True))
+        except Exception:  # noqa: BLE001 - 配置读取失败按开启处理
+            return True
+
+    def _gate_errors(self, item: dict[str, Any]) -> list[str]:
+        if not self._gate_on():
+            return []
+        return validate_a2a_feedback(item)
+
+    def _record_violation(
+        self,
+        item: dict[str, Any],
+        errors: list[str],
+    ) -> dict[str, Any]:
+        payload = item.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
+        tenant = str(payload.get("tenantId") or item.get("tenantId") or "default")
+        decision_id = ""
+        try:
+            ledger = self._ledger or get_decision_ledger()
+            record = ledger.record(
+                tenant_id=tenant,
+                kind=DECISION_A2A_EDGE,
+                subject=(
+                    f"{item.get('fromAgent')}->{item.get('toAgent')}/"
+                    f"{item.get('kind')}/{item.get('requestedAction')}"
+                ),
+                outcome="DENY",
+                actor=str(item.get("fromAgent") or "system"),
+                reason="; ".join(errors),
+                trace_id=str(payload.get("traceId") or ""),
+                run_id=str(item.get("runId") or ""),
+                evidence=errors,
+                metadata={
+                    "feedbackId": item.get("feedbackId"),
+                    "tenantId": tenant,
+                },
+            )
+            decision_id = record.decisionId
+        except Exception:  # noqa: BLE001 - 审计故障不得放行越权边
+            logger.warning("a2a violation audit failed", exc_info=True)
+            decision_id = ""
+
+        violation = {
+            "violationId": f"a2a_viol_{uuid.uuid4().hex[:16]}",
+            "feedbackId": item.get("feedbackId"),
+            "runId": item.get("runId"),
+            "fromAgent": item.get("fromAgent"),
+            "toAgent": item.get("toAgent"),
+            "kind": item.get("kind"),
+            "requestedAction": item.get("requestedAction"),
+            "errors": list(errors),
+            "decisionId": decision_id,
+            "at": _now(),
+        }
+        with self._lock:
+            self._violations.append(violation)
+            if len(self._violations) > MAX_VIOLATIONS:
+                del self._violations[: len(self._violations) - MAX_VIOLATIONS]
+        return violation
 
     def list_for_run(self, run_id: str) -> list[dict[str, Any]]:
         with self._lock:

@@ -80,6 +80,9 @@ POST /api/v1/internal/flywheel/loop/iterations/finish
 
 ## 后续（同日）
 
-- v1.2 / v1.3 / v1.4 均已 PROMOTED；计划进度 12 DONE / 4 TODO。
-- v1.4 的告警、多轮稳定性与回滚演练详见
-  `docs/memory/2026-12-05_flywheel_v1_4.md`。
+- v1.2–v1.6 均已 PROMOTED；计划进度 **16/16 DONE**。
+- v1.4 的告警、多轮稳定性与回滚演练见
+  `docs/memory/2026-12-05_flywheel_v1_4.md`；
+  v1.5 的回归对比 / 决策台账 / OTel 见
+  `docs/memory/2026-12-05_flywheel_v1_5.md`；
+  v1.6 的 A2A 运行时门禁见 `docs/memory/2026-12-05_flywheel_v1_6.md`。

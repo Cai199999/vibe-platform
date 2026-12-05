@@ -18,6 +18,18 @@ A2A_ALLOWED: frozenset[tuple[str, str, str, str]] = frozenset(
         ("BackendCoder", "Architect", "contract_review", "REVIEW_CONTRACT"),
         ("ConsistencyVerifier", "Architect", "contract_revision", "REVISE_CONTRACT"),
         ("ConsistencyVerifier", "Architect", "contract_review", "REVIEW_CONTRACT"),
+        (
+            "ConsistencyVerifier",
+            "Architect",
+            "contract_validation",
+            "REVISE_CONTRACT",
+        ),
+        (
+            "ConsistencyVerifier",
+            "Architect",
+            "contract_validation",
+            "REVIEW_CONTRACT",
+        ),
         ("ConsistencyVerifier", "DBACoder", "schema_repair", "REGENERATE_ORM"),
         (
             "ConsistencyVerifier",
@@ -43,9 +55,7 @@ A2A_REPAIR_KINDS: frozenset[str] = frozenset(
 A2A_ESCALATION_KINDS: frozenset[str] = frozenset(
     {"contract_revision", "contract_review"}
 )
-A2A_TERMINAL_STATUSES: frozenset[str] = frozenset(
-    {"RESOLVED", "ESCALATED", "FAILED"}
-)
+A2A_TERMINAL_STATUSES: frozenset[str] = frozenset({"RESOLVED", "ESCALATED", "FAILED"})
 
 _REQUIRED_FIELDS = (
     "feedbackId",
@@ -56,6 +66,33 @@ _REQUIRED_FIELDS = (
     "requestedAction",
     "summary",
 )
+
+
+class A2AViolation(ValueError):
+    """运行时门禁拒绝一条 A2A 边。"""
+
+    def __init__(
+        self,
+        feedback: dict[str, Any],
+        errors: Iterable[str],
+        violation: dict[str, Any] | None = None,
+    ) -> None:
+        self.feedback = dict(feedback)
+        self.errors = tuple(str(item) for item in errors)
+        self.violation = dict(violation or {})
+        super().__init__(
+            "A2A runtime gate rejected "
+            f"{feedback.get('fromAgent')} -> {feedback.get('toAgent')}: "
+            + "; ".join(self.errors)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": "A2A_EDGE_DENIED",
+            "message": str(self),
+            "errors": list(self.errors),
+            "violation": self.violation,
+        }
 
 
 def validate_a2a_feedback(item: dict[str, Any]) -> list[str]:
@@ -75,8 +112,7 @@ def validate_a2a_feedback(item: dict[str, Any]) -> list[str]:
     )
     if key not in A2A_ALLOWED:
         errors.append(
-            "不在 A2A 允许矩阵内: "
-            f"{key[0]} -> {key[1]} / {key[2]} / {key[3]}"
+            "不在 A2A 允许矩阵内: " f"{key[0]} -> {key[1]} / {key[2]} / {key[3]}"
         )
     evidence = item.get("evidence")
     if evidence is not None and not isinstance(evidence, list):
@@ -158,6 +194,7 @@ __all__ = [
     "A2A_ESCALATION_KINDS",
     "A2A_REPAIR_KINDS",
     "A2A_TERMINAL_STATUSES",
+    "A2AViolation",
     "validate_a2a_feedback",
     "validate_a2a_sequence",
 ]
