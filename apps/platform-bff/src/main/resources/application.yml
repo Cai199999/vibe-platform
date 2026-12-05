@@ -23,6 +23,15 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
+  # 版本化 schema：已有库 baseline 到 0，再执行 V1（IF NOT EXISTS 幂等）；
+  # 空库由 V1 一次建全。关闭时保留旧 Repository 的自动建表兜底。
+  flyway:
+    enabled: ${VIBE_FLYWAY_ENABLED:true}
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+    validate-on-migrate: true
+
   # 复用 ~/Workspace/infra 的 MySQL，不在 Compose 中重复部署。
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:host.docker.internal}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:geo_ai_db}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true

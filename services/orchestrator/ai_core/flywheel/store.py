@@ -91,6 +91,15 @@ class FlywheelStore:
     def _candidates_path(self, tenant_id: str) -> Path:
         return self.tenant_dir(tenant_id) / "candidates.json"
 
+    def _plans_path(self, tenant_id: str) -> Path:
+        return self.tenant_dir(tenant_id) / "plans.json"
+
+    def _loop_path(self, tenant_id: str) -> Path:
+        return self.tenant_dir(tenant_id) / "loop.json"
+
+    def _loop_ledger_path(self, tenant_id: str) -> Path:
+        return self.tenant_dir(tenant_id) / "loop-ledger.jsonl"
+
     # ------------------------------------------------------------
     # 通用写
     # ------------------------------------------------------------
@@ -210,6 +219,47 @@ class FlywheelStore:
         ]
         items.sort(key=lambda item: str(item.get("updatedAt") or ""), reverse=True)
         return items[: max(1, limit)]
+
+    # ------------------------------------------------------------
+    # 改进计划 / 循环
+    # ------------------------------------------------------------
+    def save_plan(self, tenant_id: str, plan: dict[str, Any]) -> None:
+        path = self._plans_path(tenant_id)
+        with self._lock:
+            data = _read_json(path, {})
+            if not isinstance(data, dict):
+                data = {}
+            data[str(plan["planId"])] = plan
+            self._write_json(path, data)
+
+    def get_plan(self, tenant_id: str, plan_id: str) -> dict[str, Any] | None:
+        data = _read_json(self._plans_path(tenant_id), {})
+        item = data.get(plan_id) if isinstance(data, dict) else None
+        return item if isinstance(item, dict) else None
+
+    def list_plans(self, tenant_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        data = _read_json(self._plans_path(tenant_id), {})
+        if not isinstance(data, dict):
+            return []
+        items = [item for item in data.values() if isinstance(item, dict)]
+        items.sort(key=lambda item: str(item.get("createdAt") or ""), reverse=True)
+        return items[: max(1, limit)]
+
+    def get_loop_state(self, tenant_id: str) -> dict[str, Any]:
+        data = _read_json(self._loop_path(tenant_id), {})
+        return data if isinstance(data, dict) else {}
+
+    def save_loop_state(self, tenant_id: str, state: dict[str, Any]) -> None:
+        self._write_json(self._loop_path(tenant_id), state)
+
+    def append_loop_event(self, tenant_id: str, event: dict[str, Any]) -> None:
+        self._append_jsonl(self._loop_ledger_path(tenant_id), event)
+
+    def list_loop_events(
+        self, tenant_id: str, *, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        items = _read_jsonl(self._loop_ledger_path(tenant_id))
+        return list(reversed(items))[: max(1, limit)]
 
     # ------------------------------------------------------------
     # 审计台账

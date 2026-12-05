@@ -244,3 +244,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - G1 每任务接入 Playwright UI runner（新增→提交→刷新后数据仍在），`uiFlow` 纳入自动验收。
 - 完整真实 5 任务：5/5 PASS、自动验收 5/5、UI 5/5；P50 149.8s / P95 188.3s，成本 ¥0.3482；库存/报销均 2 张表。Python 定向 147 项通过。详见 `docs/memory/2026-12-05_contract_to_ui_binding.md`。
 - 六目标复评（2026-12-05）：**76**（G1 78 / G2 68 / G3 70 / G4 72 / G5 80 / G6 88；上轮 68）。强项 G6/G5，短板正式 migration、真实 IdP/RLS、通用规划器、人工接受率/回滚。全量 Python 1035、BFF 54、前端 115 + build 通过。详见 `docs/memory/2026-12-05_six_goals_review.md`。
+
+## 2026-12-05 · 飞轮接管任务拆分 / 循环 / 版本迭代
+- 新增 `flywheel/planner.py` + `loop.py` + `/api/v1/internal/flywheel/loop/*`：目标信号→任务（优先级/依赖/验收/门禁）→迭代→门禁→PROMOTED/ROLLED_BACK，版本号 v1.x 自动递增；`scripts/flywheel_plan.py` 一键生成计划并启动迭代。
+- 六目标信号生成计划 v1（16 任务）；v1.1 **PROMOTED**：鉴权 E2E、Flyway 正式 migration（BFF 54 项通过）、本地 OIDC issuer 验证 BFF JWT；v1.2 **RUNNING**：租户 RLS、计划级成本协商、通用任务规划器。
+- 循环单测 + API 8 项通过。详见 `docs/memory/2026-12-05_flywheel_loop.md`。
