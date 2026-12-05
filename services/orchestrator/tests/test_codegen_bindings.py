@@ -67,6 +67,90 @@ class ContractBindingTests(unittest.TestCase):
         self.assertEqual(bindings["nd_list"].method, "GET")
         self.assertEqual(bindings["nd_form"].method, "POST")
 
+    def test_method_prefix_route_binds_form_submit(self) -> None:
+        document = freeze_visual_document(_document())
+        enriched = apply_contract_interactions(
+            document,
+            [
+                {
+                    "component": "任务列表",
+                    "event": "mount",
+                    "apiRoute": "GET /api/v1/tasks",
+                },
+                {
+                    "component": "任务表单",
+                    "event": "submit",
+                    "apiRoute": "POST /api/v1/tasks",
+                },
+                {
+                    "component": "任务表单",
+                    "event": "click",
+                    "apiRoute": "PATCH /api/v1/tasks/{id}",
+                },
+            ],
+        )
+        form_bindings = [
+            item for item in enriched.bindings if item.node_id == "nd_form"
+        ]
+        self.assertTrue(
+            any(
+                item.endpoint_hint == "/api/v1/tasks" and item.method == "POST"
+                for item in form_bindings
+            )
+        )
+        # 表单优先 submit，而不是同一节点上的 PATCH {id}。
+        form_interactions = [
+            item for item in enriched.interactions if item.node_id == "nd_form"
+        ]
+        self.assertTrue(any(item.action == "submit" for item in form_interactions))
+
+        compiled = compile_visual_document(enriched, include_interactions=True)
+        source = compiled.files["src/App.jsx"]
+        self.assertIn("submitVisualForm(event, ", source)
+        self.assertNotIn("onSubmit={(event) => event.preventDefault()}", source)
+        self.assertIn('"method": "POST"', source)
+        # mount 动作不绑定 onClick；{id} 动作缺少路径参数也不绑定。
+        self.assertNotIn("onClick={() => runVisualAction", source)
+
+    def test_form_input_camel_case_maps_to_snake_case(self) -> None:
+        form = VisualNode(
+            id="nd_form_case",
+            type="form",
+            name="任务表单",
+            children=[
+                VisualNode(
+                    id="nd_due",
+                    type="input",
+                    name="字段",
+                    props={"placeholder": "dueDate"},
+                )
+            ],
+        )
+        document = VisualDocument(
+            doc_id="vdoc_case",
+            title="表单",
+            root=VisualNode(
+                id="nd_root_case",
+                type="page",
+                name="页面",
+                children=[form],
+            ),
+        )
+        enriched = apply_contract_interactions(
+            freeze_visual_document(document),
+            [
+                {
+                    "component": "任务表单",
+                    "event": "submit",
+                    "apiRoute": "POST /api/v1/tasks",
+                }
+            ],
+        )
+        compiled = compile_visual_document(enriched, include_interactions=True)
+        source = compiled.files["src/App.jsx"]
+        self.assertIn('name={"due_date"}', source)
+        self.assertIn("submitVisualForm(event, ", source)
+
     def test_is_idempotent(self) -> None:
         document = _document()
         once = apply_contract_interactions(document, INTERACTIONS)
@@ -124,7 +208,7 @@ class ContractBindingTests(unittest.TestCase):
         source = compiled.files["src/App.jsx"]
         self.assertIn("VISUAL_ACTIONS", source)
         self.assertIn("runVisualAction", source)
-        self.assertIn("fetch(action.endpoint", source)
+        self.assertIn("fetch(endpoint", source)
         self.assertIn("/api/v1/tasks", source)
 
     def test_static_compile_omits_runtime_without_interactions(self) -> None:
@@ -182,12 +266,8 @@ class ContractBindingTests(unittest.TestCase):
                 )
             ],
         )
-        page = VisualNode(
-            id="nd_root", type="page", name="页面", children=[map_node]
-        )
-        document = VisualDocument(
-            doc_id="vdoc_map_children", title="地图", root=page
-        )
+        page = VisualNode(id="nd_root", type="page", name="页面", children=[map_node])
+        document = VisualDocument(doc_id="vdoc_map_children", title="地图", root=page)
         frozen = freeze_visual_document(document)
         extensions = load_visual_extensions()
         compiled = compile_visual_document(
@@ -206,13 +286,9 @@ class ContractBindingTests(unittest.TestCase):
             id="nd_root",
             type="page",
             name="页面",
-            children=[
-                VisualNode(id="nd_list", type="component", name="设施列表")
-            ],
+            children=[VisualNode(id="nd_list", type="component", name="设施列表")],
         )
-        document = VisualDocument(
-            doc_id="vdoc_data_list", title="列表", root=page
-        )
+        document = VisualDocument(doc_id="vdoc_data_list", title="列表", root=page)
         frozen = freeze_visual_document(document)
         enriched = apply_contract_interactions(
             frozen,
@@ -234,9 +310,7 @@ class ContractBindingTests(unittest.TestCase):
         )
         self.assertFalse(compiled.repaired)
         self.assertIn("src/DataList.jsx", compiled.files)
-        self.assertIn(
-            'endpoint="/api/v1/facilities"', compiled.files["src/App.jsx"]
-        )
+        self.assertIn('endpoint="/api/v1/facilities"', compiled.files["src/App.jsx"])
         self.assertIn("data-testid", compiled.files["src/DataList.jsx"])
         self.assertIn("retryToken", compiled.files["src/DataList.jsx"])
         self.assertIn("attempt < 2", compiled.files["src/DataList.jsx"])
@@ -250,9 +324,7 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("平台可执行栈", block)
         self.assertIn("Node.js + Express", block)
         self.assertEqual(
-            capabilities.conflicts(
-                {"backend": "Spring Boot", "orm": "JPA"}
-            ),
+            capabilities.conflicts({"backend": "Spring Boot", "orm": "JPA"}),
             ["backend: spring", "orm: jpa"],
         )
         self.assertEqual(
@@ -268,9 +340,7 @@ class ContractBindingTests(unittest.TestCase):
             tech_stack={"backend": "Spring Boot", "orm": "JPA"},
         )
         guarded = _with_stack_guard(draft)
-        self.assertTrue(
-            any("超出平台可执行栈" in item for item in guarded.assumptions)
-        )
+        self.assertTrue(any("超出平台可执行栈" in item for item in guarded.assumptions))
 
     def test_fullstack_package_manifest_keeps_both_sides(self) -> None:
         base = json.dumps(

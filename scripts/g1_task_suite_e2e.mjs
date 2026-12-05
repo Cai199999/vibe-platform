@@ -13,9 +13,11 @@
  *   reports/g1/g1_<timestamp>.md
  */
 import { createRequire } from 'node:module'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 
@@ -64,6 +66,100 @@ function resolveChrome() {
 }
 
 const CHROME = resolveChrome()
+const UI_ACCEPTANCE = process.env.G1_UI_ACCEPTANCE !== '0'
+const UI_RUNNER_PORT = Number(process.env.UI_RUNNER_PORT || 8771)
+const PLAYWRIGHT_DIRS = [
+  process.env.PLAYWRIGHT_CORE_DIR,
+  ...(process.env.NODE_PATH || '')
+    .split(path.delimiter)
+    .filter(Boolean)
+    .map((dir) => path.join(dir, 'playwright-core')),
+  path.join(os.homedir(), '.npm-global', 'lib', 'node_modules', 'playwright-core'),
+].filter(Boolean)
+
+function resolvePlaywrightDir() {
+  return PLAYWRIGHT_DIRS.find((dir) => fs.existsSync(dir)) || ''
+}
+
+let UI_RUNNER_URL = ''
+let uiRunnerChild = null
+
+async function startUiRunner() {
+  if (!UI_ACCEPTANCE) return ''
+  if (process.env.UI_RUNNER_URL) {
+    UI_RUNNER_URL = process.env.UI_RUNNER_URL.replace(/\/$/, '')
+    return UI_RUNNER_URL
+  }
+  const runner = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    'ui_test_runner.mjs',
+  )
+  const playwrightDir = resolvePlaywrightDir()
+  const child = spawn(process.execPath, [runner], {
+
+    env: {
+      ...process.env,
+      UI_RUNNER_PORT: String(UI_RUNNER_PORT),
+      CHROME_BIN: CHROME,
+      ...(playwrightDir ? { PLAYWRIGHT_CORE_DIR: playwrightDir } : {}),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  uiRunnerChild = child
+  child.stdout.on('data', () => {})
+  child.stderr.on('data', (chunk) => {
+    const text = String(chunk).trim()
+    if (text) log('ui-runner', text.slice(0, 300))
+  })
+  child.on('exit', (code) => {
+    if (code && code !== 0) log('ui-runner exited', code)
+  })
+  const base = `http://127.0.0.1:${UI_RUNNER_PORT}`
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/health`)
+      if (response.ok) {
+        UI_RUNNER_URL = base
+        return base
+      }
+    } catch {
+      // runner 还没监听
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  log('ui-runner 启动失败，UI 验收将标记为 FAILED')
+  return ''
+}
+
+async function runUiFlow(previewUrl) {
+  if (!UI_ACCEPTANCE) {
+    return { status: 'SKIPPED', message: 'G1_UI_ACCEPTANCE=0' }
+  }
+  if (!UI_RUNNER_URL) {
+    return { status: 'FAILED', message: 'UI runner 不可用' }
+  }
+  const target = String(previewUrl || '').split('?')[0]
+  if (!target) return { status: 'SKIPPED', message: '缺少预览地址' }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 120000)
+  try {
+    const response = await fetch(`${UI_RUNNER_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ previewUrl: target, timeoutMs: 90000 }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      return { status: 'FAILED', message: `UI runner HTTP ${response.status}` }
+    }
+    return await response.json()
+  } catch (cause) {
+    return { status: 'FAILED', message: String(cause?.message || cause) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const PROVIDER = process.env.G1_PROVIDER || 'mock'
 const MODEL = process.env.G1_MODEL || 'auto'
 const AI_BASE = (process.env.G1_AI_URL || 'http://127.0.0.1:8100').replace(
@@ -341,6 +437,7 @@ async function runTask(browser, task) {
     liveTextLength: 0,
     liveTextSample: '',
     previewUrl: '',
+    uiFlow: null,
     architectRunId: '',
     // 两阶段链路会 POST 两次：VISUAL_V0 与 BACKEND_BINDING。
     // 成本必须按全部 Run 汇总；只记录最后一次会漏掉 V0 的真实 token。
@@ -595,6 +692,9 @@ async function runTask(browser, task) {
     } catch {
       // 失败任务可能没有可截图的页面。
     }
+    // UI 验收：真实打开预览、填写新增表单、提交、刷新后确认数据仍在。
+    // 没有预览地址（例如生成失败）时如实 SKIPPED，不伪造通过。
+    record.uiFlow = await runUiFlow(record.previewUrl)
     if (record.architectRunId) {
       const runIds = record.architectRunIds.length
         ? record.architectRunIds
@@ -664,6 +764,8 @@ async function runTask(browser, task) {
       // 页面外壳有文字不代表业务内容可用；“加载中…”未消失时不算自动验收。
       contentLoaded: !record.contentLoading,
       noPageErrors: errors.length === 0,
+      // 真正操作页面：新增 → 提交 → 刷新后数据仍在。
+      uiFlow: record.uiFlow?.status === 'PASSED',
     }
     record.acceptance.autoAccepted =
       record.status === 'PASSED' &&
@@ -763,11 +865,11 @@ function writeReport(records) {
     }`,
     `- 原始产物：\`${summary.runDir}\``,
     '',
-    '| 任务 | 结果 | 形态 / 表 | 耗时 | 首次可用 | V0 节点 | live 文本 | 自动验收 | 成本 | 截图 | 错误 |',
+    '| 任务 | 结果 | 形态 / 表 | 耗时 | 首次可用 | V0 节点 | live 文本 | UI 验收 | 自动验收 | 成本 | 截图 | 错误 |',
     '|---|---|---|---:|---:|---:|---:|---|---:|---|---|',
     ...records.map(
       (record) =>
-        `| ${record.name} | ${record.status} | ${record.contractSummary?.appShape || '-'} / ${record.contractSummary?.tables ?? '-'} | ${(record.durationMs / 1000).toFixed(1)}s | ${((record.timeline?.firstUsableMs || 0) / 1000).toFixed(1)}s | ${record.v0Nodes} | ${record.liveTextLength} | ${record.acceptance?.autoAccepted ? '✅' : '❌'} | ${record.cost?.architect?.cost ?? '-'} | ${record.artifacts?.screenshot ? `\`${record.artifacts.screenshot}\`` : '-'} | ${record.error ? record.error.slice(0, 120) : '-'} |`,
+        `| ${record.name} | ${record.status} | ${record.contractSummary?.appShape || '-'} / ${record.contractSummary?.tables ?? '-'} | ${(record.durationMs / 1000).toFixed(1)}s | ${((record.timeline?.firstUsableMs || 0) / 1000).toFixed(1)}s | ${record.v0Nodes} | ${record.liveTextLength} | ${record.uiFlow?.status || '-'} | ${record.acceptance?.autoAccepted ? '✅' : '❌'} | ${record.cost?.architect?.cost ?? '-'} | ${record.artifacts?.screenshot ? `\`${record.artifacts.screenshot}\`` : '-'} | ${record.error ? record.error.slice(0, 120) : '-'} |`,
     ),
     '',
     '> 人工接受率、回滚率需要人工按截图 / 预览复核；本报告不伪造这两项。',
@@ -794,6 +896,7 @@ async function main() {
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   })
+  await startUiRunner()
   const records = []
   try {
     for (const task of SELECTED_TASKS) {
@@ -801,6 +904,10 @@ async function main() {
     }
   } finally {
     await browser.close()
+    if (uiRunnerChild) {
+      uiRunnerChild.kill('SIGTERM')
+      uiRunnerChild = null
+    }
   }
   const report = writeReport(records)
   log('report', report.mdPath)

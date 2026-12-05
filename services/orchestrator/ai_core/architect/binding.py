@@ -18,6 +18,7 @@ from ai_core.domain.architect import (
     ArchitectApiRoute,
     ArchitectComponentInteraction,
     ArchitectImplementationPhase,
+    ArchitectTableRelation,
     normalize_database_engine,
 )
 
@@ -58,9 +59,47 @@ _CN_ENTITY = {
     "账单": "bill",
     "记录": "record",
 }
-_UPDATE_HINTS = ("修改", "更新", "切换", "状态", "审批", "编辑", "勾选")
-_DELETE_HINTS = ("删除", "移除")
-_DETAIL_HINTS = ("详情", "查看")
+_UPDATE_HINTS = (
+    "修改",
+    "更新",
+    "切换",
+    "状态",
+    "审批",
+    "编辑",
+    "勾选",
+    "update",
+    "edit",
+)
+_DELETE_HINTS = ("删除", "移除", "delete", "remove")
+_DETAIL_HINTS = ("详情", "查看", "detail", "view")
+_FILTER_HINTS = ("筛选", "搜索", "查询", "过滤", "filter", "search")
+_AUTH_HINTS = (
+    "登录",
+    "登入",
+    "注册",
+    "鉴权",
+    "认证",
+    "login",
+    "sign in",
+    "signin",
+    "register",
+)
+_EXTRA_NOISE = {
+    "submit",
+    "new",
+    "add",
+    "edit",
+    "update",
+    "save",
+    "search",
+    "bar",
+    "modal",
+    "dialog",
+    "detail",
+    "view",
+    "in",
+    "out",
+}
 
 
 def _snake(value: str) -> str:
@@ -106,6 +145,8 @@ def _column_type(name: str, sample: Any) -> str:
     if isinstance(sample, str) and "T" in sample and sample[:4].isdigit():
         return "DATETIME"
     lowered = name.lower()
+    if lowered.endswith("_id"):
+        return "BIGINT"
     if lowered.endswith(("at", "date", "time", "timestamp")):
         return "DATETIME"
     if isinstance(sample, bool):
@@ -124,7 +165,7 @@ def _ddl(table: str, columns: list[tuple[str, Any]], engine: str) -> str:
         if column == "id":
             lines.append("  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY")
             continue
-        nullable = "NOT NULL" if column in {"title", "name"} else "NULL"
+        nullable = "NOT NULL" if column in {"title", "name", "username"} else "NULL"
         lines.append(f"  {column} {_column_type(column, sample)} {nullable}")
     if not any(line.startswith("  id ") for line in lines):
         lines.insert(0, "  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY")
@@ -147,11 +188,11 @@ def _sample(component: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def build_binding_draft(
+def _build_binding_draft_single_entity(
     context: ArchitectContext,
     base_contract: dict[str, Any] | None,
 ) -> ContractDraft | None:
-    """根据 V0 契约 + 冻结虚拟树装配后端契约；无法推断时返回 None。"""
+    """旧版单实体装配；多实体装配失败时作为兜底。"""
     if not base_contract:
         return None
     components = [
@@ -358,6 +399,23 @@ def build_binding_draft(
         ],
         include_ai_capability=bool(base_contract.get("includeAiCapability")),
     )
+
+
+def build_binding_draft(
+    context: ArchitectContext,
+    base_contract: dict[str, Any] | None,
+) -> ContractDraft | None:
+    """根据 V0 契约 + 冻结虚拟树装配后端契约；无法推断时返回 None。
+
+    优先走多实体装配（每张表完整 CRUD + 子表关系 + 可选鉴权），
+    失败时回退旧版单实体逻辑，保持历史契约能力。
+    """
+    from ai_core.architect.binding_entities import build_multi_entity_draft
+
+    draft = build_multi_entity_draft(context, base_contract)
+    if draft is not None:
+        return draft
+    return _build_binding_draft_single_entity(context, base_contract)
 
 
 __all__ = ["build_binding_draft"]

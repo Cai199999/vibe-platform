@@ -237,3 +237,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 根因不是面板时序：工作区把服务端约 100 个历史项目的源码全部回灌进 state（5–25MB），localStorage 配额溢出后新建项目 / activeTabId 写入被静默吞掉；冻结回工作台从旧快照恢复，activeTabId 落回演示项目，审查包按新项目 id 存储 → 绑定 Run 永不启动。E2E 兜底重开同名历史项目，才出现“存量源码模式”截图。
 - 修复：源码只回灌 openTabs；持久化剥离非打开项目 files，配额超限降级为仅结构重试；交接计时器不再依赖 projects，并在 openTabs 内兜底定位待消费审查包。
 - 验证：前端 115 项 + build；探针 3/3；G1 mock 1/1（95s）；真实 todo 4/4（P50 134.3s / P95 143.6s，单次 ¥0.069518）；**完整真实 5 任务 5/5 PASS、自动验收 5/5，P50 130.4s / P95 200.8s，成本合计 ¥0.36533**。详见 `docs/memory/2026-12-05_freeze_handoff_race.md`。
+
+## 2026-12-05 · 契约→UI 绑定 + 多实体 + UI 验收
+- 修复 `apiRoute` 的 `METHOD /path` 拆解；表单 submit / 按钮 click 按契约绑定，`{id}` 路径参数不绑定；输入 camelCase 自动转 snake_case。真实 ToDo 自定义表单与库存入库/出库表单均提交成功。
+- 新增 `architect/binding_entities.py`：多实体表、每表完整 CRUD、字段重合归属表单、无归属表单生成子表与关系；登录组件存在时补 users + auth 路由（已有 users 表则复用）。
+- G1 每任务接入 Playwright UI runner（新增→提交→刷新后数据仍在），`uiFlow` 纳入自动验收。
+- 完整真实 5 任务：5/5 PASS、自动验收 5/5、UI 5/5；P50 149.8s / P95 188.3s，成本 ¥0.3482；库存/报销均 2 张表。Python 定向 147 项通过。详见 `docs/memory/2026-12-05_contract_to_ui_binding.md`。

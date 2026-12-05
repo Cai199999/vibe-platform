@@ -290,7 +290,8 @@ def _input_field_name(node: VisualNode) -> str:
             return field
     match = re.search(r"[A-Za-z_][A-Za-z0-9_]*", text)
     if match:
-        return match.group(0).lower()
+        # dueDate / createdAt 这类字段与后端 snake_case 列名对齐。
+        return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", match.group(0)).lower()
     compact = re.sub(r"[^A-Za-z0-9_]", "", str(node.name or ""))
     return compact.lower()
 
@@ -902,25 +903,62 @@ def _columns(node: VisualNode) -> list[str]:
     return [str(item) for item in raw if str(item).strip()][:12]
 
 
+def _has_path_param(endpoint: str) -> bool:
+    return bool(re.search(r"\{[^/{}]+\}|/:[A-Za-z_]", endpoint or ""))
+
+
+def _action_rank(action: dict[str, Any], node_type: str) -> tuple[int, int, int]:
+    """同一节点有多个 interaction 时，选出最可执行的一个。
+
+    冻结树可能同时带有 V0 的 navigate 占位与契约补充的 API 绑定；
+    表单优先 submit，其余节点优先 click，其次才是有真实 endpoint 的调用。
+    """
+    endpoint = str(action.get("endpoint") or "")
+    usable = endpoint and not _has_path_param(endpoint)
+    if not usable and action.get("action") == "navigate" and action.get("targetPageId"):
+        usable = True
+    event = str(action.get("event") or "").lower()
+    if node_type == "form":
+        event_rank = 3 if event in {"submit", "save"} else 1
+    else:
+        event_rank = 3 if event == "click" else 2 if event == "change" else 1
+    method_rank = (
+        1
+        if str(action.get("method") or "").upper() in {"POST", "PUT", "PATCH", "DELETE"}
+        else 0
+    )
+    return (1 if usable else 0, event_rank, method_rank)
+
+
 def _interaction_index(document: VisualDocument) -> dict[str, dict[str, Any]]:
     binding_by_id = {binding.id: binding for binding in document.bindings}
+    node_types = {
+        node.id: node.type
+        for _page_id, _path, _title, root in _document_pages(document)
+        for node in _iter_nodes(root)
+    }
     result: dict[str, dict[str, Any]] = {}
+    ranks: dict[str, tuple[int, int, int]] = {}
     for interaction in document.interactions:
-        if interaction.node_id in result:
-            continue
         binding = binding_by_id.get(interaction.binding_id)
         endpoint = (binding.endpoint_hint if binding else "") or ""
         method = (binding.method if binding else "") or ""
         if endpoint and not endpoint.startswith("/"):
             endpoint = ""
         method = method.upper() if method.upper() in _VALID_METHODS else ""
-        result[interaction.node_id] = {
+        candidate = {
             "id": interaction.id,
             "action": interaction.action,
+            "event": interaction.event or "",
             "endpoint": endpoint,
             "method": method,
             "targetPageId": interaction.target_page_id or "",
         }
+        rank = _action_rank(candidate, node_types.get(interaction.node_id, ""))
+        if interaction.node_id in ranks and rank <= ranks[interaction.node_id]:
+            continue
+        ranks[interaction.node_id] = rank
+        result[interaction.node_id] = candidate
     return result
 
 
@@ -1135,43 +1173,61 @@ def _render_action_runtime(actions: list[dict[str, Any]]) -> list[str]:
         "",
         "async function runVisualAction(actionId, payload) {",
         "  const action = VISUAL_ACTIONS.find((item) => item.id === actionId);",
-        "  if (!action) return;",
+        "  if (!action) return false;",
         "  if (action.action === 'navigate' && action.endpoint) {",
         "    window.location.assign(action.endpoint);",
-        "    return;",
+        "    return true;",
         "  }",
-        "  if (action.endpoint) {",
-        "    try {",
-        "      const response = await fetch(action.endpoint, {",
-        "        method: action.method || 'POST',",
-        "        headers: { 'Content-Type': 'application/json' },",
-        "        body: action.method === 'GET' ? undefined : JSON.stringify(payload || {}),",
-        "      });",
-        "      if (!response.ok) {",
-        "        console.error('[visual-action] failed', action.id, response.status);",
-        "        return;",
-        "      }",
-        "      if (action.method === 'POST') {",
-        "        showVisualToast('提交成功');",
-        "        window.dispatchEvent(new CustomEvent('vibe-action-success', {",
-        "          detail: { actionId: action.id, endpoint: action.endpoint },",
-        "        }));",
-        "      }",
-        "    } catch (error) {",
-        "      console.error('[visual-action] request failed', action.id, error);",
+        "  if (!action.endpoint) {",
+        "    console.info('[visual-action]', action.id, action.action);",
+        "    return false;",
+        "  }",
+        "  let endpoint = action.endpoint;",
+        "  if (payload && payload.id != null) {",
+        "    endpoint = endpoint.replace(/\\{[^}]+\\}/g, encodeURIComponent(String(payload.id)));",
+        "  }",
+        "  if (endpoint.includes('{')) {",
+        "    console.warn('[visual-action] 缺少路径参数', action.id);",
+        "    return false;",
+        "  }",
+        "  const method = action.method || 'POST';",
+        "  try {",
+        "    const response = await fetch(endpoint, {",
+        "      method,",
+        "      headers: { 'Content-Type': 'application/json' },",
+        "      body: method === 'GET' ? undefined : JSON.stringify(payload || {}),",
+        "    });",
+        "    if (!response.ok) {",
+        "      console.error('[visual-action] failed', action.id, response.status);",
+        "      return false;",
         "    }",
-        "    return;",
+        "    if (method !== 'GET') {",
+        "      showVisualToast(",
+        "        method === 'POST' ? '提交成功' : method === 'DELETE' ? '删除成功' : '更新成功',",
+        "      );",
+        "      window.dispatchEvent(new CustomEvent('vibe-action-success', {",
+        "        detail: { actionId: action.id, endpoint },",
+        "      }));",
+        "    }",
+        "    return true;",
+        "  } catch (error) {",
+        "    console.error('[visual-action] request failed', action.id, error);",
+        "    return false;",
         "  }",
-        "  console.info('[visual-action]', action.id, action.action);",
         "}",
         "",
         "function submitVisualForm(event, actionId) {",
         "  event.preventDefault();",
+        "  const form = event.currentTarget;",
         "  const payload = {};",
-        "  new FormData(event.currentTarget).forEach((value, key) => {",
+        "  new FormData(form).forEach((value, key) => {",
         "    if (typeof value === 'string' && value) payload[key] = value;",
         "  });",
-        "  return runVisualAction(actionId, payload);",
+        "  const result = runVisualAction(actionId, payload);",
+        "  Promise.resolve(result).then((ok) => {",
+        "    if (ok) form.reset();",
+        "  });",
+        "  return result;",
         "}",
         "",
     ]
@@ -1650,9 +1706,7 @@ _UPLOAD_MARKERS = (
 )
 
 
-def _is_upload_action(
-    action: dict[str, Any] | None, node_name: str = ""
-) -> bool:
+def _is_upload_action(action: dict[str, Any] | None, node_name: str = "") -> bool:
     """上传动作必须是 POST，且节点名或端点带上传语义。"""
     if not action:
         return False
@@ -1699,9 +1753,7 @@ class _ReactCompiler:
                 endpoint = str((action or {}).get("endpoint") or "")
                 if endpoint in seen:
                     continue
-                params = tuple(
-                    dict.fromkeys(re.findall(r"[\{:](\w+)[\}]?", endpoint))
-                )
+                params = tuple(dict.fromkeys(re.findall(r"[\{:](\w+)[\}]?", endpoint)))
                 seen[endpoint] = {
                     "endpoint": endpoint,
                     "params": list(params),
@@ -1789,6 +1841,8 @@ class _ReactCompiler:
         if self.include_interactions and node.type != "form":
             action = self.actions.get(node.id)
             if action:
+                endpoint = str(action.get("endpoint") or "")
+                event = str(action.get("event") or "").lower()
                 if (
                     self.multi_page
                     and action.get("action") == "navigate"
@@ -1799,7 +1853,7 @@ class _ReactCompiler:
                         + _js_string(action["targetPageId"])
                         + ")}"
                     )
-                else:
+                elif endpoint and not _has_path_param(endpoint) and event != "mount":
                     attrs.append(
                         f"onClick={{() => runVisualAction({_js_string(action['id'])})}}"
                     )
@@ -1954,10 +2008,14 @@ class _ReactCompiler:
 
         if node.type == "form":
             action = self.actions.get(node.id)
+            endpoint = str((action or {}).get("endpoint") or "")
+            event = str((action or {}).get("event") or "").lower()
             if (
                 action
-                and action.get("endpoint")
+                and endpoint
+                and not _has_path_param(endpoint)
                 and str(action.get("action") or "") in {"submit", "call_api"}
+                and event in {"submit", "save", "change", "click"}
             ):
                 attrs += (
                     " onSubmit={(event) => submitVisualForm(event, "
@@ -2121,9 +2179,7 @@ class _ReactCompiler:
             endpoints = (
                 self.page_collection_endpoints.get(pages[0][0], ()) if pages else ()
             )
-            uploads = (
-                self.page_upload_endpoints.get(pages[0][0], ()) if pages else ()
-            )
+            uploads = self.page_upload_endpoints.get(pages[0][0], ()) if pages else ()
             if endpoints or uploads:
                 lines.append("    <>")
                 if root is not None:

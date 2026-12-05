@@ -37,6 +37,7 @@ _PREFERRED_TYPES = {
     "modal",
 }
 _API_PREFIX = "/api"
+_METHOD_NAMES = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 
 
 def apply_contract_interactions(
@@ -76,7 +77,9 @@ def apply_contract_interactions(
     for raw in interactions:
         component = _field(raw, "component")
         event = (_field(raw, "event") or "click").strip().lower()
-        route = _field(raw, "api_route") or _field(raw, "apiRoute")
+        route, method_hint = _split_api_route(
+            _field(raw, "api_route") or _field(raw, "apiRoute")
+        )
         logic = _field(raw, "logic") or ""
         if not component or not route:
             continue
@@ -88,14 +91,16 @@ def apply_contract_interactions(
             )
             continue
         action = _action_for(route, event)
-        method = _resolve_method(route, event, component, route_methods)
+        method = _resolve_method(
+            route, event, component, route_methods, method_hint=method_hint
+        )
         key = (node.id, route, method)
         if key in existing_keys:
             continue
         existing_keys.add(key)
-        digest = hashlib.sha1(
-            f"{node.id}|{event}|{route}".encode("utf-8")
-        ).hexdigest()[:12]
+        digest = hashlib.sha1(f"{node.id}|{event}|{route}".encode("utf-8")).hexdigest()[
+            :12
+        ]
         binding_id = f"bind_{digest}"
         interaction_id = f"int_{digest}"
         bindings.append(
@@ -199,13 +204,36 @@ def _route_shape(path: str) -> str:
     return re.sub(r"\{[^/{}]+\}|:[A-Za-z_][A-Za-z0-9_]*", "{}", str(path or ""))
 
 
+def _split_api_route(raw: str) -> tuple[str, str]:
+    """拆开契约里的 ``METHOD /path`` 写法。
+
+    Architect 常把 ``apiRoute`` 写成 ``GET /api/v1/tasks``；CodeGen 的
+    binding 只接受裸路径，否则 endpoint 会以 ``GET `` 开头被丢弃。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return "", ""
+    parts = text.split(None, 1)
+    if (
+        len(parts) == 2
+        and parts[0].upper() in _METHOD_NAMES
+        and parts[1].startswith("/")
+    ):
+        return parts[1].strip(), parts[0].upper()
+    return text, ""
+
+
 def _resolve_method(
     route: str,
     event: str,
     component: str,
     route_methods: dict[str, set[str]],
+    *,
+    method_hint: str = "",
 ) -> str:
     """同形路由有多个方法时，按事件与上传语义选择，避免 change→GET。"""
+    if method_hint:
+        return method_hint
     methods = route_methods.get(_route_shape(route), set())
     text = f"{component} {route}".casefold()
     if event in {"submit", "save"}:
