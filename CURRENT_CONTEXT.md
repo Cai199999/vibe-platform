@@ -245,6 +245,12 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 完整真实 5 任务：5/5 PASS、自动验收 5/5、UI 5/5；P50 149.8s / P95 188.3s，成本 ¥0.3482；库存/报销均 2 张表。Python 定向 147 项通过。详见 `docs/memory/2026-12-05_contract_to_ui_binding.md`。
 - 六目标复评（2026-12-05）：**76**（G1 78 / G2 68 / G3 70 / G4 72 / G5 80 / G6 88；上轮 68）。强项 G6/G5，短板正式 migration、真实 IdP/RLS、通用规划器、人工接受率/回滚。全量 Python 1035、BFF 54、前端 115 + build 通过。详见 `docs/memory/2026-12-05_six_goals_review.md`。
 
+## 2026-12-05 · v1.3 飞轮迭代（RAG 召回 / 记忆衰减 / 接受率抽样）
+- RAG 召回评测：`config/rag_eval/queries.json` 12 条固定 query（docId + section 真值）；`ai_core/evaluation/rag_recall.py` 输出 Recall@K / MRR 并对比基线。Markdown BM25 实测 **Recall@5 0.9167 / MRR 0.7917**（11/12，未命中 rag_007 订单表字段）；基线 `reports/rag/baseline.json`（reports 已 gitignore）。
+- 记忆衰减：`context_memory.py` 有效票数按 **30 天半衰期**降权，稳定偏好按衰减后票数选择；**180 天且有效票 <0.1** 自动淘汰；冲突消解写 `preference_decisions.jsonl`（chosen / candidates / reason），可追溯。
+- 接受率抽样：`ai_core/evaluation/acceptance.py` + `scripts/human_acceptance_sampling.py` 确定性抽 5 个产物；最新 G1 Run 自动复核 **5/5 ACCEPT**（reviewer=auto-eval），但 **humanAcceptance=PENDING**，未伪造人工接受率。
+- 验证：Python **1064** 项通过；v1.3 三任务 DONE，迭代 **PROMOTED**；计划进度 9 DONE / 7 TODO。
+
 ## 2026-12-05 · v1.2 飞轮迭代（RLS / 计划成本质量 / 通用规划器）
 - 平台容器补 `restart: unless-stopped`；VM 重启后 python-ai / BFF / web 自动恢复。
 - 租户 RLS 等价实现：`V2__tenant_guard.sql` 12 个触发器（4 张租户表 × INSERT/UPDATE/DELETE）+ `TenantGuardJdbcTemplate` 每条语句前 `SET @vibe_tenant_id`。跨租户写入被 SQLSTATE 45000 拒绝，BFF 返回 403 `TENANT_ISOLATION_VIOLATION` 并写审计（tenant + reason）。`scripts/tenant_rls_check.py` 实测 `crossTenantBlocked=1 / readIsolated=1`。边界：MySQL 8 无原生 RLS，读取隔离仍由仓储强制 tenant 谓词保证。

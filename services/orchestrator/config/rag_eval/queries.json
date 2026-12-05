@@ -1,0 +1,67 @@
+{
+  "version": "rag-eval-v1",
+  "topK": 5,
+  "description": "固定 RAG 召回评测集：expected.docId + section 前缀必须命中 Top-K。",
+  "queries": [
+    {
+      "id": "rag_001",
+      "query": "幂等键应该放在哪里",
+      "expected": {"docId": "01_rest_api", "section": "7. 幂等与异步"}
+    },
+    {
+      "id": "rag_002",
+      "query": "统一响应信封包含哪些字段",
+      "expected": {"docId": "01_rest_api", "section": "4. 统一响应信封"}
+    },
+    {
+      "id": "rag_003",
+      "query": "分页参数 limit 和 offset 怎么传",
+      "expected": {"docId": "01_rest_api", "section": "5. 分页与过滤"}
+    },
+    {
+      "id": "rag_004",
+      "query": "401 未认证和 403 无权限分别什么时候用",
+      "expected": {"docId": "01_rest_api", "section": "3. 状态码"}
+    },
+    {
+      "id": "rag_005",
+      "query": "库存扣减事务如何避免超卖",
+      "expected": {"docId": "02_database_schema", "section": "5. 库存扣减事务"}
+    },
+    {
+      "id": "rag_006",
+      "query": "用户与租户表怎么设计",
+      "expected": {"docId": "02_database_schema", "section": "2. 用户与租户"}
+    },
+    {
+      "id": "rag_007",
+      "query": "订单表需要哪些字段",
+      "expected": {"docId": "02_database_schema", "section": "4. 订单"}
+    },
+    {
+      "id": "rag_008",
+      "query": "Java 全栈脚手架目录结构",
+      "expected": {"docId": "00_scaffold", "section": "3. Java 全栈脚手架"}
+    },
+    {
+      "id": "rag_009",
+      "query": "Python 脚本自动化入口怎么组织",
+      "expected": {"docId": "00_scaffold", "section": "4. Python 脚本自动化脚手架"}
+    },
+    {
+      "id": "rag_010",
+      "query": "React 轻量 Web 脚手架",
+      "expected": {"docId": "00_scaffold", "section": "2. React 轻量 Web 脚手架"}
+    },
+    {
+      "id": "rag_011",
+      "query": "组件交互如何建模",
+      "expected": {"docId": "03_component_interaction", "section": "1. 交互建模"}
+    },
+    {
+      "id": "rag_012",
+      "query": "契约验收标准有哪些",
+      "expected": {"docId": "03_component_interaction", "section": "5. 验收标准"}
+    }
+  ]
+}

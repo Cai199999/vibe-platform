@@ -46,6 +46,47 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# 记忆衰减：偏好证据按半衰期降权，长期未再出现的证据自动失效。
+_DECAY_HALF_LIFE_DAYS = 30.0
+_PRUNE_AFTER_DAYS = 180.0
+_PRUNE_MIN_EFFECTIVE = 0.1
+
+
+def _parse_time(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _age_days(value: Any, now: datetime) -> float:
+    """返回证据距今天数；缺失 / 非法时间按 0 处理（不误删旧数据）。"""
+    parsed = _parse_time(value)
+    if parsed is None:
+        return 0.0
+    return max(0.0, (now - parsed).total_seconds() / 86400.0)
+
+
+def _effective_count(
+    cell: dict[str, Any],
+    *,
+    now: datetime,
+    half_life_days: float,
+) -> float:
+    """按“半衰期”把历史证据降权：effective = count * 0.5 ** (age/half_life)。"""
+    count = max(0, int(cell.get("count", 0)))
+    if count == 0:
+        return 0.0
+    half_life = max(1.0, float(half_life_days))
+    return count * (0.5 ** (_age_days(cell.get("lastSeen"), now) / half_life))
+
+
 @dataclass(frozen=True)
 class ToolOutputRef:
     """工具结果压缩后的引用：预览 + 哈希 + 本地完整文件。"""
@@ -108,6 +149,11 @@ class ProjectMemory:
     @property
     def preferences_path(self) -> Path:
         return self.directory / "preferences.json"
+
+    @property
+    def preference_decisions_path(self) -> Path:
+        """冲突消解 / 淘汰的可追溯台账（JSONL，只追加）。"""
+        return self.directory / "preference_decisions.jsonl"
 
     @property
     def tool_output_dir(self) -> Path:
@@ -258,24 +304,32 @@ class ProjectMemory:
                 cell["label"] = str(item.get("label") or value)[:80]
                 cell["evidence"] = str(item.get("evidence") or "")[:200]
                 entry["updatedAt"] = now
+            now_dt = _parse_time(now) or datetime.now(timezone.utc)
+            decisions = self._resolve_conflicts_locked(ledger, now_dt)
+            decisions.extend(self._prune_locked(ledger, now_dt))
             self._atomic_write(
                 self.preferences_path,
                 json.dumps(ledger, ensure_ascii=False, indent=2) + "\n",
             )
+            if decisions:
+                self._append_decision_records(decisions)
             return ledger
 
     def stable_preferences(
         self,
         *,
         min_evidence: int = 2,
+        half_life_days: float = _DECAY_HALF_LIFE_DAYS,
     ) -> dict[str, dict[str, Any]]:
-        """返回证据数达到阈值的稳定偏好。
+        """返回证据数达到阈值的稳定偏好（按时间衰减后的有效票数）。
 
-        同一 key 有多个候选值时，选择 ``count`` 最高者；票数相同时取最近
-        一次出现，保证“用户后来连续改口”最终能接管默认值。
+        同一 key 有多个候选值时，选择有效票数最高者；票数相同时取最近
+        一次出现，保证“用户后来连续改口”最终能接管默认值。旧证据会按
+        半衰期降权，长期未复现的偏好不再压过新偏好。
         """
         ledger = self.read_preferences()
         minimum = max(1, int(min_evidence))
+        now = datetime.now(timezone.utc)
         stable: dict[str, dict[str, Any]] = {}
         for key, entry in ledger.items():
             if not isinstance(entry, dict):
@@ -283,23 +337,29 @@ class ProjectMemory:
             values = entry.get("values")
             if not isinstance(values, dict):
                 continue
-            candidates: list[tuple[int, str, str, dict[str, Any]]] = []
+            candidates: list[tuple[float, str, str, dict[str, Any]]] = []
             for value, cell in values.items():
                 if not isinstance(cell, dict):
                     continue
                 count = int(cell.get("count", 0))
-                if count < minimum:
+                effective = _effective_count(
+                    cell, now=now, half_life_days=half_life_days
+                )
+                # 秒级时间精度带来的浮点误差不足以让 2 票跌破阈值。
+                if effective + 1e-3 < minimum:
                     continue
                 last_seen = str(cell.get("lastSeen") or "")
                 candidates.append(
                     (
-                        count,
+                        effective,
                         last_seen,
                         str(value),
                         {
                             "value": str(value),
                             "label": str(cell.get("label") or value),
                             "count": count,
+                            "effectiveCount": round(effective, 4),
+                            "decayed": effective + 1e-9 < count,
                             "lastSeen": last_seen,
                             "evidence": str(cell.get("evidence") or ""),
                         },
@@ -307,12 +367,172 @@ class ProjectMemory:
                 )
             if not candidates:
                 continue
-            _count, _last_seen, _value, detail = max(
+            _effective, _last_seen, _value, detail = max(
                 candidates,
                 key=lambda item: (item[0], item[1]),
             )
             stable[str(key)] = detail
         return stable
+
+    def resolve_conflicts(
+        self,
+        *,
+        half_life_days: float = _DECAY_HALF_LIFE_DAYS,
+    ) -> list[dict[str, Any]]:
+        """显式消解冲突并写入追溯台账。
+
+        每个存在多个候选值的 key 生成一条记录：候选有效票数、最终选择、
+        决策原因与时间。``stable_preferences`` 使用同一套规则，因此台账
+        可以解释“为什么默认值是它”。
+        """
+        with self._lock:
+            ledger = self.read_preferences()
+            now = datetime.now(timezone.utc)
+            records = self._resolve_conflicts_locked(
+                ledger, now, half_life_days=half_life_days
+            )
+            if records:
+                self._append_decision_records(records)
+            return records
+
+    def prune_preferences(
+        self,
+        *,
+        max_age_days: float = _PRUNE_AFTER_DAYS,
+        min_effective: float = _PRUNE_MIN_EFFECTIVE,
+        half_life_days: float = _DECAY_HALF_LIFE_DAYS,
+    ) -> list[dict[str, Any]]:
+        """淘汰长期未复现且有效票数低于阈值的偏好值。
+
+        返回被淘汰的记录并写入同一追溯台账；未命中淘汰条件时返回空列表。
+        """
+        with self._lock:
+            ledger = self.read_preferences()
+            now = datetime.now(timezone.utc)
+            records = self._prune_locked(
+                ledger,
+                now,
+                max_age_days=max_age_days,
+                min_effective=min_effective,
+                half_life_days=half_life_days,
+            )
+            if records:
+                self._atomic_write(
+                    self.preferences_path,
+                    json.dumps(ledger, ensure_ascii=False, indent=2) + "\n",
+                )
+                self._append_decision_records(records)
+            return records
+
+    def _resolve_conflicts_locked(
+        self,
+        ledger: dict[str, Any],
+        now: datetime,
+        *,
+        half_life_days: float = _DECAY_HALF_LIFE_DAYS,
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for key, entry in ledger.items():
+            if not isinstance(entry, dict):
+                continue
+            values = entry.get("values")
+            if not isinstance(values, dict) or len(values) < 2:
+                continue
+            candidates = []
+            for value, cell in values.items():
+                if not isinstance(cell, dict):
+                    continue
+                effective = _effective_count(
+                    cell, now=now, half_life_days=half_life_days
+                )
+                candidates.append(
+                    {
+                        "value": str(value),
+                        "count": int(cell.get("count", 0)),
+                        "effectiveCount": round(effective, 4),
+                        "lastSeen": str(cell.get("lastSeen") or ""),
+                    }
+                )
+            if len(candidates) < 2:
+                continue
+            chosen = max(
+                candidates,
+                key=lambda item: (item["effectiveCount"], item["lastSeen"]),
+            )
+            top = [item for item in candidates if item["effectiveCount"] == chosen["effectiveCount"]]
+            reason = (
+                "recent_tiebreak"
+                if len(top) > 1
+                else "highest_effective_count"
+            )
+            records.append(
+                {
+                    "type": "preference.conflict.resolved",
+                    "key": str(key),
+                    "chosen": chosen["value"],
+                    "candidates": candidates,
+                    "reason": reason,
+                    "at": now.isoformat(timespec="seconds"),
+                }
+            )
+        return records
+
+    def _prune_locked(
+        self,
+        ledger: dict[str, Any],
+        now: datetime,
+        *,
+        max_age_days: float = _PRUNE_AFTER_DAYS,
+        min_effective: float = _PRUNE_MIN_EFFECTIVE,
+        half_life_days: float = _DECAY_HALF_LIFE_DAYS,
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for key, entry in list(ledger.items()):
+            if not isinstance(entry, dict):
+                continue
+            values = entry.get("values")
+            if not isinstance(values, dict):
+                continue
+            for value, cell in list(values.items()):
+                if not isinstance(cell, dict):
+                    continue
+                age = _age_days(cell.get("lastSeen"), now)
+                effective = _effective_count(
+                    cell, now=now, half_life_days=half_life_days
+                )
+                if age <= max_age_days or effective >= min_effective:
+                    continue
+                values.pop(value, None)
+                records.append(
+                    {
+                        "type": "preference.pruned",
+                        "key": str(key),
+                        "value": str(value),
+                        "ageDays": round(age, 1),
+                        "effectiveCount": round(effective, 4),
+                        "at": now.isoformat(timespec="seconds"),
+                    }
+                )
+            if not values:
+                ledger.pop(key, None)
+        return records
+
+    def _append_decision_records(self, records: list[dict[str, Any]]) -> None:
+        if not records:
+            return
+        try:
+            self._append(
+                self.preference_decisions_path,
+                "".join(
+                    json.dumps(record, ensure_ascii=False) + "\n"
+                    for record in records
+                ),
+            )
+        except OSError:
+            # 追溯台账写入失败不能阻断 Run；偏好本身已原子落盘。
+            logger.warning(
+                "写入偏好决策台账失败 path=%s", self.preference_decisions_path
+            )
 
     def preference_context(
         self,
