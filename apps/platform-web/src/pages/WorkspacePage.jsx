@@ -93,6 +93,7 @@ import {
 } from '../visual/visualDelta.js'
 import {
   buildSemanticReviewContext,
+  findPendingReviewProject,
   peekSemanticReviewPacket,
   takeSemanticReviewPacket,
 } from '../visual/visualReview.js'
@@ -1380,6 +1381,9 @@ export default function WorkspacePage() {
   const architectStates = architect.states
   // 冻结回调是延迟 effect：用 ref 读取最新状态，避免闭包拿到旧的 qualityTier。
   const architectStatesRef = useRef(architectStates)
+  // 冻结交接只依赖项目元数据，不希望远端项目列表更新时重置启动计时器。
+  const projectsRef = useRef(projects)
+  projectsRef.current = projects
   // 契约确认后落库去重：同一 projectId + contractId 只写一次。
   const contractPersistRef = useRef(new Map())
   architectStatesRef.current = architectStates
@@ -1390,9 +1394,14 @@ export default function WorkspacePage() {
   useEffect(() => {
     if (!session?.token) return
     const tenantId = user?.tenantId || 'tenant_local'
+    const openTabIds = new Set(openTabs)
     projects
       .filter((project) => {
         if (!project?.id) return false
+        // 只为当前打开的项目回灌源码。服务端项目列表可能有上百个
+        // 历史项目，全部拉取会把几十 MB 文件塞进工作区状态，
+        // localStorage 配额溢出后连 openTabs / activeTabId 都写不进去。
+        if (!openTabIds.has(project.id)) return false
         if (
           project.imported &&
           (project.kind === 'react' ||
@@ -1464,7 +1473,7 @@ export default function WorkspacePage() {
             }
           })
       })
-  }, [projects, session?.token, user?.tenantId, updateProject])
+  }, [projects, openTabs, session?.token, user?.tenantId, updateProject])
 
   const [runStates, setRunStates] = useState(() => loadRunStates(projects))
   // Supervisor both 门控：AWAITING_CONTRACT 时 UI 子图不执行。
@@ -4850,7 +4859,16 @@ export default function WorkspacePage() {
   useEffect(() => {
     if (!activeTabId) return undefined
     const pending = peekSemanticReviewPacket(activeTabId)
-    if (!pending) return undefined
+    if (!pending) {
+      // 冻结页导航时 activeTabId 可能落后于实际冻结项目（例如工作区
+      // 刚刚经历服务端项目回灌）。只在已打开 Tab 内兜底切换；绝不扫描
+      // 全部项目，避免把绑定 Run 启动到后台项目上。
+      const pendingProject = findPendingReviewProject(openTabs)
+      if (pendingProject && pendingProject !== activeTabId) {
+        setActiveTab(pendingProject)
+      }
+      return undefined
+    }
     // BACKEND_BINDING 的唯一前端事实源是冻结虚拟树。审查包（sessionStorage）
     // 与冻结树（localStorage / 内存 store）分开存储，可能只留下前者；
     // 此时绝不能带着 `visualDocument: undefined` 启动后端绑定，否则会产出
@@ -4878,7 +4896,7 @@ export default function WorkspacePage() {
       const key = `${activeTabId}:${packet.contentHash || packet.documentId}`
       if (visualReviewStartedRef.current.has(key)) return
       visualReviewStartedRef.current.add(key)
-      const project = projects.find((item) => item.id === activeTabId)
+      const project = projectsRef.current.find((item) => item.id === activeTabId)
       architect.openPanel(activeTabId)
       architect.start(activeTabId, {
         runId: newId('arc'),
@@ -4916,10 +4934,11 @@ export default function WorkspacePage() {
     return () => window.clearTimeout(timer)
   }, [
     activeTabId,
+    openTabs,
+    setActiveTab,
     architect.openPanel,
     architect.start,
     modelProvider,
-    projects,
     user?.tenantId,
   ])
 

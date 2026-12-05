@@ -31,17 +31,68 @@ const newId = (prefix) => {
 const templateFiles = () => ({ [TARGET_FILE]: INITIAL_APP })
 
 /**
+ * 工作区持久化只保留「打开中项目」的源码缓存。
+ *
+ * 服务端项目列表可能包含上百个历史项目，每个项目又有几十个文件；
+ * 全部写进 localStorage 会迅速超过配额，导致新的项目 / activeTabId
+ * 写入失败且被静默吞掉，刷新后工作区回到旧快照。非打开项目的源码
+ * 在打开时由 BFF project-sources 回灌，因此这里剥离是安全的。
+ */
+export function slimWorkspaceProjects(projects, openTabs = []) {
+  const open = new Set(openTabs)
+  return (projects || []).map((project) => {
+    if (!project || open.has(project.id)) return project
+    if (!project.files || Object.keys(project.files).length === 0) {
+      return project
+    }
+    return { ...project, files: {} }
+  })
+}
+
+/**
  * 同步落盘工作区状态。
  *
  * 导入项目后页面会立刻 navigate 到只读投影；如果只依赖 useEffect 落盘，
  * WorkspacePage 可能先卸载，导致新项目丢失。导入流程必须同步写入。
+ *
+ * 配额不足时必须降级重试：宁可丢掉可回灌的源码缓存，也不能丢掉
+ * 项目结构 / openTabs / activeTabId，否则冻结画布回工作台后会找不到
+ * 发起 BACKEND_BINDING 的项目。
  */
-function persistWorkspaceState(state) {
-  if (typeof window === 'undefined') return
+export function persistWorkspaceState(state, storage = null) {
+  const target =
+    storage || (typeof window !== 'undefined' ? window.localStorage : null)
+  if (!target || !state) return false
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // 存储配额不足 / 隐私模式：内存状态仍可用。
+    const slim = {
+      ...state,
+      projects: slimWorkspaceProjects(state.projects, state.openTabs),
+    }
+    target.setItem(STORAGE_KEY, JSON.stringify(slim))
+    return true
+  } catch (cause) {
+    try {
+      const structureOnly = {
+        ...state,
+        projects: (state.projects || []).map((project) =>
+          project?.files && Object.keys(project.files).length
+            ? { ...project, files: {} }
+            : project,
+        ),
+      }
+      target.setItem(STORAGE_KEY, JSON.stringify(structureOnly))
+      console.warn(
+        '[workspace] 源码缓存超出 localStorage 配额，已仅保存工作区结构',
+        cause?.message || cause,
+      )
+      return true
+    } catch (retryCause) {
+      console.warn(
+        '[workspace] 工作区状态写入 localStorage 失败',
+        retryCause?.message || retryCause,
+      )
+      return false
+    }
   }
 }
 
@@ -163,7 +214,9 @@ function normalizeState(raw) {
       : (openTabs[0] ?? null)
   return {
     version: STORAGE_VERSION,
-    projects,
+    // 旧版本可能把服务端全部项目的源码都写进了 localStorage；
+    // 加载时立即瘦身，避免下一次写入继续触碰配额上限。
+    projects: slimWorkspaceProjects(projects, openTabs),
     openTabs,
     activeTabId,
   }
@@ -195,11 +248,7 @@ export function useWorkspace({ token } = {}) {
   stateRef.current = state
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-    } catch {
-      // 存储配额不足 / 隐私模式：工作区仍可在内存中正常使用。
-    }
+    persistWorkspaceState(state)
   }, [state])
 
   // 服务端项目列表回灌：本地已有项目保留源码，仅补充服务端独有的元数据项目。

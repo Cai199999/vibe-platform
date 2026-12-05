@@ -232,3 +232,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 验证：fullstack + architect + v0 + binding + latency helpers + canary **157 项通过**。详见 `docs/memory/2026-12-04_fullstack_latency_200s.md`。
 - 2026-12-04 续：DeepSeek 余额恢复后真实样本 #1 通过 **323.3s**；#2 因冻结后绑定 Run 未启动而超时。mock 同代码也间歇失败，确认是**冻结→工作台→绑定启动的 UI 竞态**（约一半概率），不是模型问题；相关自动启动/开面板尝试未稳定，已回退。该竞态是当前速度测量头号阻塞。
 - 今日工作汇总：`docs/memory/2026-12-04_day_summary.md`。
+
+## 2026-12-05 · 冻结→绑定竞态根因修复
+- 根因不是面板时序：工作区把服务端约 100 个历史项目的源码全部回灌进 state（5–25MB），localStorage 配额溢出后新建项目 / activeTabId 写入被静默吞掉；冻结回工作台从旧快照恢复，activeTabId 落回演示项目，审查包按新项目 id 存储 → 绑定 Run 永不启动。E2E 兜底重开同名历史项目，才出现“存量源码模式”截图。
+- 修复：源码只回灌 openTabs；持久化剥离非打开项目 files，配额超限降级为仅结构重试；交接计时器不再依赖 projects，并在 openTabs 内兜底定位待消费审查包。
+- 验证：前端 115 项 + build；探针 3/3；G1 mock 1/1（95s）；真实 todo 4/4，130.2–143.6s，P50 134.3s / P95 143.6s，单次成本 ¥0.069518（已汇总 V0+绑定两个 Run）。详见 `docs/memory/2026-12-05_freeze_handoff_race.md`。

@@ -115,6 +115,32 @@ export function peekSemanticReviewPacket(projectId) {
   }
 }
 
+/**
+ * 在给定项目集合中查找尚未消费的语义审查包。
+ *
+ * 冻结画布跳回工作台时，URL 里的 project 参数不参与状态恢复；
+ * 如果 activeTabId 因持久化竞态落后，绑定 Run 就会漏启动。这里只遍历
+ * 已打开 Tab，避免把 Run 启动到后台 / 历史项目上。
+ */
+export function findPendingReviewProject(projectIds) {
+  if (!Array.isArray(projectIds)) return ''
+  for (const projectId of projectIds) {
+    if (!projectId) continue
+    try {
+      if (
+        window.sessionStorage.getItem(
+          `${VISUAL_REVIEW_STORAGE_PREFIX}${projectId}`,
+        )
+      ) {
+        return projectId
+      }
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
 export function takeSemanticReviewPacket(projectId) {
   const packet = peekSemanticReviewPacket(projectId)
   if (!packet) return null

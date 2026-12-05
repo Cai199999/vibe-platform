@@ -5,8 +5,10 @@ import {
   insertVisualNodeIntoDocument,
 } from '../visualDocument.js'
 import {
+  VISUAL_REVIEW_STORAGE_PREFIX,
   buildSemanticReviewContext,
   buildSemanticReviewPacket,
+  findPendingReviewProject,
 } from '../visualReview.js'
 
 function reviewDocument() {
@@ -52,5 +54,19 @@ describe('语义审查包', () => {
     const context = buildSemanticReviewContext(packet)
     expect(context).toContain('不能只审查增量')
     expect(context).toContain('interactiveComponents')
+  })
+
+  it('只在已打开 Tab 内定位待消费的审查包', () => {
+    window.sessionStorage.clear()
+    window.sessionStorage.setItem(
+      `${VISUAL_REVIEW_STORAGE_PREFIX}proj_frozen`,
+      JSON.stringify({ projectId: 'proj_frozen' }),
+    )
+    expect(findPendingReviewProject(['proj_demo', 'proj_frozen'])).toBe(
+      'proj_frozen',
+    )
+    expect(findPendingReviewProject(['proj_demo'])).toBe('')
+    expect(findPendingReviewProject(['proj_demo', 'proj_background'])).toBe('')
+    window.sessionStorage.clear()
   })
 })

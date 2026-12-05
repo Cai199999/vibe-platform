@@ -342,6 +342,9 @@ async function runTask(browser, task) {
     liveTextSample: '',
     previewUrl: '',
     architectRunId: '',
+    // 两阶段链路会 POST 两次：VISUAL_V0 与 BACKEND_BINDING。
+    // 成本必须按全部 Run 汇总；只记录最后一次会漏掉 V0 的真实 token。
+    architectRunIds: [],
     fullstackRunId: '',
     pageErrors: 0,
     error: '',
@@ -372,7 +375,13 @@ async function runTask(browser, task) {
       const url = request.url()
       if (url.includes('/architect/runs/stream')) {
         const body = request.postDataJSON()
-        if (body?.runId) record.architectRunId = String(body.runId)
+        if (body?.runId) {
+          const runId = String(body.runId)
+          record.architectRunId = runId
+          if (!record.architectRunIds.includes(runId)) {
+            record.architectRunIds.push(runId)
+          }
+        }
       }
       if (url.includes('/runs/fullstack')) {
         const body = request.postDataJSON()
@@ -587,12 +596,44 @@ async function runTask(browser, task) {
       // 失败任务可能没有可截图的页面。
     }
     if (record.architectRunId) {
-      const snapshot = await fetchJson(
-        `${AI_BASE}/api/v1/internal/architect/runs/${record.architectRunId}`,
+      const runIds = record.architectRunIds.length
+        ? record.architectRunIds
+        : [record.architectRunId]
+      const snapshots = await Promise.all(
+        runIds.map((runId) =>
+          fetchJson(`${AI_BASE}/api/v1/internal/architect/runs/${runId}`),
+        ),
       )
-      if (snapshot?.tokenUsage) {
-        record.cost.architect = snapshot.tokenUsage
+      const usage = snapshots.reduce(
+        (total, snapshot) => {
+          const item = snapshot?.tokenUsage
+          if (!item) return total
+          total.inputTokens += Number(item.inputTokens) || 0
+          total.outputTokens += Number(item.outputTokens) || 0
+          total.cachedInputTokens += Number(item.cachedInputTokens) || 0
+          total.totalTokens += Number(item.totalTokens) || 0
+          total.calls += Number(item.calls) || 0
+          total.cost += Number(item.cost) || 0
+          total.available = true
+          return total
+        },
+        {
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          totalTokens: 0,
+          calls: 0,
+          cost: 0,
+          currency: 'CNY',
+          available: false,
+          runIds,
+        },
+      )
+      if (usage.available) {
+        delete usage.available
+        record.cost.architect = usage
       }
+      const snapshot = snapshots[snapshots.length - 1]
       if (snapshot) {
         const contract = snapshot.contract || {}
         const ddl = String(contract.databaseDdl || '')
