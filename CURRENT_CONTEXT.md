@@ -268,3 +268,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 多轮稳定性：`scripts/g1_multi_round_stability.mjs` 串行 3 轮 × 5 真实任务，**15/15 PASS、successRate=1.0**，P50 190.5s / P95 335.0s，成本 ¥1.119436。
 - 回滚演练：`scripts/flywheel_rollback_drill.py` 覆盖自动灰度回滚、人工回滚、迭代门禁回滚→任务回 TODO→重试 PROMOTED，**3/3、rollbackRecoveryRate=1.0**。
 - v1.4 **PROMOTED**，计划 12 DONE / 4 TODO。详见 `docs/memory/2026-12-05_flywheel_v1_4.md`。
+
+## 2026-12-05 · 飞轮 v1.5（回归对比 / 决策台账 / OTel）
+- 自动回归对比：`ai_core/evaluation/regression.py` + API + CLI；成功率/验收率/P50/P95/成本/召回/MRR 统一规则，退化阻塞发布并生成飞轮任务；G1 稳定性脚本自动对比上一版。
+- 统一决策台账：`ai_core/decisions` 哈希链 JSONL（按租户），API 查询/校验/汇总；飞轮晋级与回滚、回归阻塞自动落账，篡改可定位。
+- OTel：BFF Micrometer Tracing + OTLP、Python FastAPI/httpx 自动埋点 + 沙盒方法 span；compose 新增 `otel-collector`（OTLP→JSONL）。实测 trace `cc2c7dff...` 同一 traceId 覆盖 java-bff、python-ai、sandbox.docker_version，共 10 span。
+- 验证：Python **1077**、BFF **61** 项测试通过；v1.5 **PROMOTED**，计划 15 DONE / 1 TODO。详见 `docs/memory/2026-12-05_flywheel_v1_5.md`。

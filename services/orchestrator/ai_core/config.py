@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     service_name: str = "python-ai"
     service_version: str = "0.1.0"
 
+    # 链路追踪：默认关闭；compose / 生产通过 OTEL_ENABLED=true 打开。
+    otel_enabled: bool = False
+    # 标准环境变量 OTEL_EXPORTER_OTLP_ENDPOINT 自动映射到该字段。
+    otel_exporter_otlp_endpoint: str = "http://otel-collector:4318/v1/traces"
+    otel_sampling_ratio: float = 1.0
+
     # Architect 中心制协作：报告失败是否阻断主流程（默认观察 + 告警）。
     collaboration_fail_closed: bool = False
     # 快速通道：Architect 在 Run 启动时预授权标准链路直连。
@@ -37,6 +43,8 @@ class Settings(BaseSettings):
     # 应用层评测飞轮：反馈 / 数据集 / 候选台账落盘目录（容器内 data/ 已挂载）。
     flywheel_enabled: bool = True
     flywheel_data_dir: str = "data/flywheel"
+    # 统一决策审计台账：按租户追加 JSONL + 哈希链。
+    decision_ledger_dir: str = "data/decisions"
     # canary 初始流量百分比；候选必须人工审批后才能进入灰度。
     flywheel_canary_percent: int = 10
     # 仅评测用：强制指定候选 ID，跳过灰度分桶；默认空，不影响正常流量。

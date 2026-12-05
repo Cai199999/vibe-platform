@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -37,6 +38,7 @@ public class HealthController {
     private static final Logger log = LoggerFactory.getLogger(HealthController.class);
     private static final String SERVICE_NAME = "java-bff";
     private static final String PYTHON_PING_PATH = "/api/v1/internal/ping";
+    private static final String PYTHON_HEALTH_PATH = "/api/v1/health";
 
     private final RestClient aiCoreRestClient;
     private final AiCoreResilienceRegistry resilienceRegistry;
@@ -53,12 +55,17 @@ public class HealthController {
     }
 
     @GetMapping("/health")
-    public ResponseEntity<HealthResponse> health() {
+    public ResponseEntity<HealthResponse> health(
+            @RequestParam(name = "deep", defaultValue = "false") boolean deep
+    ) {
         Instant timestamp = Instant.now();
 
         try {
+            // 默认只探活；deep=true 时调用 AI Core 全量健康检查，
+            // 覆盖 Docker / 沙盒诊断，同时形成 BFF→AI Core→沙盒完整 trace。
+            String path = deep ? PYTHON_HEALTH_PATH : PYTHON_PING_PATH;
             Map<String, Object> pythonPing = aiCoreRestClient.get()
-                    .uri(PYTHON_PING_PATH)
+                    .uri(path)
                     .retrieve()
                     .body(new ParameterizedTypeReference<Map<String, Object>>() {
                     });

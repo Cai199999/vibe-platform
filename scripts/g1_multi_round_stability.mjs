@@ -48,6 +48,83 @@ function percentile(values, p) {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
 }
 
+function previousStabilityReport() {
+  if (!fs.existsSync(REPORT_DIR)) return null
+  const files = fs
+    .readdirSync(REPORT_DIR)
+    .filter((name) => /^stability_.+\.json$/.test(name))
+    .map((name) => path.join(REPORT_DIR, name))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+  if (!files.length) return null
+  try {
+    return { path: files[0], data: JSON.parse(fs.readFileSync(files[0], 'utf8')) }
+  } catch {
+    return null
+  }
+}
+
+const REGRESSION_RULES = [
+  { metric: 'successRate', title: '任务成功率下降', goal: 'G1', direction: 'higher', tolerance: 0.02, mode: 'absolute' },
+  { metric: 'p50DurationMs', title: 'P50 耗时上升', goal: 'G1', direction: 'lower', tolerance: 0.15, mode: 'relative' },
+  { metric: 'p95DurationMs', title: 'P95 耗时上升', goal: 'G1', direction: 'lower', tolerance: 0.15, mode: 'relative' },
+  { metric: 'costTotal', title: '评测成本上升', goal: 'G3', direction: 'lower', tolerance: 0.15, mode: 'relative' },
+]
+
+function compareWithPrevious(current) {
+  const previous = previousStabilityReport()
+  if (!previous) {
+    return { status: 'NO_BASELINE', blocked: false, baseline: '', metrics: [], regressions: [], signals: [] }
+  }
+  const baseline = previous.data
+  const metrics = []
+  const regressions = []
+  for (const rule of REGRESSION_RULES) {
+    const base = Number(baseline[rule.metric])
+    const now = Number(current[rule.metric])
+    if (!Number.isFinite(base) || !Number.isFinite(now)) continue
+    const allowed =
+      rule.direction === 'higher'
+        ? base - (rule.mode === 'relative' ? Math.abs(base) * rule.tolerance : rule.tolerance)
+        : base + (rule.mode === 'relative' ? Math.abs(base) * rule.tolerance : rule.tolerance)
+    const regressed = rule.direction === 'higher' ? now < allowed : now > allowed
+    const item = {
+      metric: rule.metric,
+      title: rule.title,
+      goal: rule.goal,
+      baseline: base,
+      current: now,
+      delta: now - base,
+      tolerance: rule.tolerance,
+      regressed,
+    }
+    metrics.push(item)
+    if (regressed) regressions.push(item)
+  }
+  const grouped = new Map()
+  for (const item of regressions) {
+    if (!grouped.has(item.goal)) grouped.set(item.goal, [])
+    grouped.get(item.goal).push(item)
+  }
+  const signals = [...grouped.entries()].map(([goalId, items]) => ({
+    goalId,
+    title: `修复评测回归：${items.map((item) => item.title).join('、')}`,
+    score: 70,
+    target: 90,
+    gaps: items.map(
+      (item) => `${item.title}：${item.baseline} → ${item.current}（容差 ${item.tolerance}）`,
+    ),
+    evidence: '自动回归对比：退化项阻塞发布',
+  }))
+  return {
+    status: regressions.length ? 'REGRESSED' : 'OK',
+    blocked: regressions.length > 0,
+    baseline: path.relative(ROOT, previous.path),
+    metrics,
+    regressions,
+    signals,
+  }
+}
+
 function writeJson(file, data) {
   fs.writeFileSync(file, JSON.stringify(data, null, 2))
 }
@@ -112,6 +189,15 @@ const successRate = total ? passedRecords.length / total : 0
 const costs = rounds
   .map((round) => Number(round.costTotal))
   .filter((value) => Number.isFinite(value))
+const costTotal = costs.length
+  ? Number(costs.reduce((sum, value) => sum + value, 0).toFixed(6))
+  : null
+const regression = compareWithPrevious({
+  successRate: Number(successRate.toFixed(4)),
+  p50DurationMs: percentile(durations, 0.5),
+  p95DurationMs: percentile(durations, 0.95),
+  costTotal,
+})
 const summary = {
   generatedAt: new Date().toISOString(),
   startedAt: startedAt.toISOString(),
@@ -125,14 +211,14 @@ const summary = {
   minSuccessRate: MIN_SUCCESS_RATE,
   p50DurationMs: percentile(durations, 0.5),
   p95DurationMs: percentile(durations, 0.95),
-  costTotal: costs.length
-    ? Number(costs.reduce((sum, value) => sum + value, 0).toFixed(6))
-    : null,
+  costTotal,
+  regression,
   rounds,
   ok:
     failedRounds === 0 &&
     rounds.filter((round) => round.report).length === ROUNDS &&
-    successRate >= MIN_SUCCESS_RATE,
+    successRate >= MIN_SUCCESS_RATE &&
+    !regression.blocked,
 }
 
 const stamp = summary.generatedAt.replace(/[:.]/g, '-')
@@ -149,6 +235,7 @@ fs.writeFileSync(
     `- 成功率：**${summary.passed}/${summary.total} = ${(summary.successRate * 100).toFixed(1)}%**（门槛 ${(MIN_SUCCESS_RATE * 100).toFixed(0)}%）`,
     `- P50 / P95 耗时：${(summary.p50DurationMs / 1000).toFixed(1)}s / ${(summary.p95DurationMs / 1000).toFixed(1)}s`,
     `- 成本合计：${summary.costTotal ?? '未采集'}`,
+    `- 回归对比：**${summary.regression.status}**（基线 ${summary.regression.baseline || '-'}）`,
     '',
     '| 轮次 | 通过 | P50 | P95 | 成本 | 报告 |',
     '|---|---:|---:|---:|---:|---|',
@@ -179,6 +266,7 @@ console.log(
       roundsCompleted: summary.roundsCompleted,
       p50ms: summary.p50DurationMs,
       p95ms: summary.p95DurationMs,
+      regression: summary.regression.status,
       report: path.relative(ROOT, jsonPath),
     },
     null,

@@ -33,6 +33,10 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      # 链路追踪：FastAPI 入站 + httpx 出站 + 沙盒操作 span，OTLP/HTTP。
+      OTEL_ENABLED: ${OTEL_ENABLED:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
+      OTEL_SAMPLING_RATIO: ${OTEL_SAMPLING_RATIO:-1.0}
       # Token 成本优化：能力分级 + 任务级覆盖 + 历史压缩 + 错误截断。
       MODEL_FAST_NAME: ${MODEL_FAST_NAME:-deepseek-chat}
       MODEL_STRONG_NAME: ${MODEL_STRONG_NAME:-deepseek-chat}
@@ -200,6 +204,9 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - vibe-platform-net
+    depends_on:
+      otel-collector:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -210,6 +217,36 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # 本地 OTLP/HTTP Trace 接收器（Collector 替身）：把 span 展开为 JSONL。
+  # 生产环境替换为 OpenTelemetry Collector / Jaeger / Tempo。
+  otel-collector:
+    image: vibe-platform/python-ai:dev
+    container_name: vibe-otel-collector
+    restart: unless-stopped
+    user: "0:0"
+    command:
+      - python
+      - /app/scripts/otel_span_receiver.py
+      - --port=4318
+      - --output=/app/data/otel/spans.jsonl
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - vibe-otel-spans:/app/data/otel
+    ports:
+      - "4318:4318"
+    networks:
+      - vibe-platform-net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4318/', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
 
   java-bff:
     build:
@@ -264,6 +301,9 @@ services:
       VIBE_ALERT_COOLDOWN_MS: ${VIBE_ALERT_COOLDOWN_MS:-600000}
       VIBE_ALERT_CHECK_INTERVAL_MS: ${VIBE_ALERT_CHECK_INTERVAL_MS:-60000}
       VIBE_ALERT_LOG: ${VIBE_ALERT_LOG:-/tmp/vibe-alerts/bff-alerts.jsonl}
+      # 链路追踪：BFF 入站 + 出站 span，traceparent 透传给 AI Core。
+      VIBE_OTEL_ENABLED: ${VIBE_OTEL_ENABLED:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
       # Run 是同步长请求：模型 + 沙盒构建 + 最多 3 次修复。
       AI_CORE_RUN_CONNECT_TIMEOUT_MS: 2000
       AI_CORE_RUN_READ_TIMEOUT_MS: ${AI_CORE_RUN_READ_TIMEOUT_MS:-300000}
@@ -276,6 +316,8 @@ services:
     depends_on:
       python-ai:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck:
       # 该端点会继续调用 python-ai/internal/ping，因此这是端到端健康检查。
       test:
@@ -321,6 +363,9 @@ volumes:
   # 本地模型缓存；不进入 Git，容器重建后仍保留。
   vibe-chroma-cache:
     name: vibe-platform-chroma-cache
+  # 本地 OTLP 接收器落盘的 span；供演练与排障读取。
+  vibe-otel-spans:
+    name: vibe-platform-otel-spans
 
 networks:
   vibe-platform-net:

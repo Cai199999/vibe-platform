@@ -13,13 +13,15 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
 
 from ai_core.api.architect import router as architect_router
 from ai_core.api.collaboration import router as collaboration_router
+from ai_core.api.decisions import router as decisions_router
 from ai_core.api.direct_ops import router as direct_ops_router
+from ai_core.api.evaluation import router as evaluation_router
 from ai_core.api.flywheel import router as flywheel_router
 from ai_core.api.flywheel_loop import router as flywheel_loop_router
 from ai_core.api.fullstack import router as fullstack_router
@@ -35,11 +37,13 @@ from ai_core.config import get_settings
 from ai_core.persistence.run_store import get_run_store
 from ai_core.run_guard import get_run_guard
 from ai_core.error_envelope import install_error_handlers
+from ai_core.observability.tracing import configure_tracing, shutdown_tracing
 from ai_core.sandbox import get_sandbox_provider
 from ai_core.sandbox_gc import start_container_gc, start_draft_gc, start_idle_gc
 from ai_core.schemas import HealthResponse, PingResponse
 
 settings = get_settings()
+_TRACER_PROVIDER: Any = None
 
 # uvicorn 默认只配置自己的 logger，业务模块的 logging.getLogger(...).info
 # 不会输出。这里显式配置 root handler，FullstackGraph 的节点日志才能
@@ -76,6 +80,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             idle_collector.stop()
         # 刷出异步事件写队列；Redis 不可用时是 no-op。
         get_run_store().close()
+        # 刷出未发送的 span。
+        shutdown_tracing(_TRACER_PROVIDER)
 
 
 app = FastAPI(
@@ -88,6 +94,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# 链路追踪：入站 FastAPI + 出站 httpx + 沙盒关键方法。
+_TRACER_PROVIDER = configure_tracing(app, settings)
+
 # 全局错误信封：所有 JSON 接口统一 code/userMessage/errorOptions/traceId。
 install_error_handlers(app)
 
@@ -96,6 +105,8 @@ app.include_router(runs_router)
 app.include_router(direct_ops_router)
 app.include_router(architect_router)
 app.include_router(collaboration_router)
+app.include_router(decisions_router)
+app.include_router(evaluation_router)
 app.include_router(flywheel_router)
 app.include_router(flywheel_loop_router)
 app.include_router(fullstack_router)

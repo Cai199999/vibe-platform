@@ -7,11 +7,16 @@
 
 from __future__ import annotations
 
+import logging
 import operator
 import threading
 from pathlib import Path
 from typing import Any, Iterable
 
+from ai_core.decisions.ledger import (
+    DECISION_FLYWHEEL_GATE,
+    DecisionLedger,
+)
 from ai_core.flywheel.models import new_id, utc_now
 from ai_core.flywheel.planner import decompose_signals
 from ai_core.flywheel.service import FlywheelError
@@ -25,6 +30,47 @@ _COMPARE = {
     "<": operator.lt,
 }
 _MAX_ATTEMPTS = 3
+logger = logging.getLogger(__name__)
+
+
+def _record_iteration_decision(
+    ledger: DecisionLedger,
+    tenant_id: str,
+    plan: dict[str, Any],
+    iteration: dict[str, Any],
+) -> None:
+    """把迭代晋级/回滚写入统一决策台账；台账故障不影响主流程。"""
+    try:
+        results = iteration.get("results") or {}
+        failed_task_ids = [
+            task_id
+            for task_id, result in results.items()
+            if str((result or {}).get("status")) == "FAILED"
+        ]
+        ledger.record(
+            tenant_id=tenant_id,
+            kind=DECISION_FLYWHEEL_GATE,
+            subject=f"iteration:{iteration.get('iterationId')}",
+            outcome=(
+                "PROMOTE" if str(iteration.get("status")) == "PROMOTED" else "ROLLBACK"
+            ),
+            actor="flywheel",
+            reason=str(iteration.get("reason") or ""),
+            policy={
+                "planId": plan.get("planId"),
+                "version": iteration.get("version"),
+            },
+            evidence=[
+                f"{task_id}:{result.get('note') or result.get('status')}"
+                for task_id, result in results.items()
+            ],
+            metadata={
+                "taskIds": list(iteration.get("taskIds") or []),
+                "failedTaskIds": failed_task_ids,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 审计故障不得阻断迭代
+        logger.warning("decision ledger write failed", exc_info=True)
 
 
 class FlywheelLoop:
@@ -36,6 +82,8 @@ class FlywheelLoop:
 
             root = get_settings().flywheel_data_dir
         self.store = FlywheelStore(Path(root))
+        # 决策台账与飞轮数据同级，测试用临时目录时天然隔离。
+        self.decisions = DecisionLedger(Path(root).parent / "decisions")
 
     # ------------------------------------------------------------
     # 计划
@@ -290,6 +338,7 @@ class FlywheelLoop:
         state["updatedAt"] = now
         self.store.save_plan(tenant_id, plan)
         self.store.save_loop_state(tenant_id, state)
+        _record_iteration_decision(self.decisions, tenant_id, plan, iteration)
         self._event(
             tenant_id,
             "iteration.finished",

@@ -44,6 +44,24 @@
         </dependency>
 
         <!--
+          链路追踪：Micrometer Tracing + OTLP 导出。
+          BFF 入站请求、RestClient/WebClient 出站调用自动生成 span，
+          traceparent 透传给 Python AI Core；本地 Collector 由 compose 提供。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-otlp</artifactId>
+        </dependency>
+
+        <!--
           @IsAdmin RBAC 切面依赖 Spring AOP。M3.1 仅校验 Mock Header；
           接入真实 JWT 后只需替换 AdminAuthorizationAspect 的取值来源。
         -->

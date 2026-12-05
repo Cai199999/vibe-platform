@@ -119,6 +119,17 @@ platform:
     # 生产环境必须保持 false。
     demo-seed: ${ADMIN_METRICS_DEMO_SEED:false}
 
+# 链路追踪：BFF 入站 + RestClient/WebClient 出站 span，OTLP 导出到 Collector。
+management:
+  tracing:
+    enabled: ${VIBE_OTEL_ENABLED:true}
+    sampling:
+      probability: ${VIBE_OTEL_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://otel-collector:4318/v1/traces}
+      timeout: 3s
+
 info:
   app:
     name: java-bff

@@ -34,9 +34,11 @@ public class AiCoreClientConfig {
     @Primary
     public RestClient aiCoreRestClient(
             AiCoreProperties properties,
-            AiCoreResilienceRegistry resilience
+            AiCoreResilienceRegistry resilience,
+            RestClient.Builder builder
     ) {
         return buildRestClient(
+                builder,
                 properties.baseUrl(),
                 properties.connectTimeoutMs(),
                 properties.readTimeoutMs(),
@@ -51,9 +53,11 @@ public class AiCoreClientConfig {
     @Bean
     public RestClient aiCoreInteractiveRestClient(
             AiCoreProperties properties,
-            AiCoreResilienceRegistry resilience
+            AiCoreResilienceRegistry resilience,
+            RestClient.Builder builder
     ) {
         return buildRestClient(
+                builder,
                 properties.baseUrl(),
                 properties.interactiveConnectTimeoutMs(),
                 properties.interactiveReadTimeoutMs(),
@@ -64,9 +68,11 @@ public class AiCoreClientConfig {
     @Bean
     public RestClient aiCoreRunRestClient(
             AiCoreProperties properties,
-            AiCoreResilienceRegistry resilience
+            AiCoreResilienceRegistry resilience,
+            RestClient.Builder builder
     ) {
         return buildRestClient(
+                builder,
                 properties.baseUrl(),
                 properties.runConnectTimeoutMs(),
                 properties.runReadTimeoutMs(),
@@ -82,7 +88,10 @@ public class AiCoreClientConfig {
      * 的事件循环在等待上游数据时不占用 Servlet 工作线程。</p>
      */
     @Bean
-    public WebClient aiCoreStreamWebClient(AiCoreProperties properties) {
+    public WebClient aiCoreStreamWebClient(
+            AiCoreProperties properties,
+            WebClient.Builder builder
+    ) {
         reactor.netty.http.client.HttpClient httpClient =
                 reactor.netty.http.client.HttpClient.create()
                         .option(
@@ -91,7 +100,7 @@ public class AiCoreClientConfig {
                         )
                         .compress(false);
 
-        return WebClient.builder()
+        return builder.clone()
                 .baseUrl(properties.baseUrl())
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .codecs(configurer ->
@@ -100,6 +109,7 @@ public class AiCoreClientConfig {
     }
 
     private RestClient buildRestClient(
+            RestClient.Builder builder,
             String baseUrl,
             int connectTimeoutMs,
             int readTimeoutMs,
@@ -117,7 +127,7 @@ public class AiCoreClientConfig {
                 new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
 
-        return RestClient.builder()
+        return builder.clone()
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory)
                 .requestInterceptor(resilienceInterceptor)

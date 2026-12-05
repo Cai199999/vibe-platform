@@ -18,6 +18,14 @@ tiktoken==0.8.0
 # 内部 HTTP 调用（后续调用 Sandbox / 模型网关）
 httpx==0.28.1
 
+# 链路追踪：FastAPI 入站 + httpx 出站 + 沙盒操作 span，OTLP/HTTP 导出。
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+opentelemetry-proto==1.29.0
+opentelemetry-exporter-otlp-proto-http==1.29.0
+opentelemetry-instrumentation-fastapi==0.50b0
+opentelemetry-instrumentation-httpx==0.50b0
+
 
 # 混合 RAG：本地 PersistentClient + 内置 ONNX MiniLM Embedding。
 # 不引入独立向量数据库服务；首次检索自动建库，模型在镜像构建阶段预热。
