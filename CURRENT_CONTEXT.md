@@ -262,3 +262,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 新增 `flywheel/planner.py` + `loop.py` + `/api/v1/internal/flywheel/loop/*`：目标信号→任务（优先级/依赖/验收/门禁）→迭代→门禁→PROMOTED/ROLLED_BACK，版本号 v1.x 自动递增；`scripts/flywheel_plan.py` 一键生成计划并启动迭代。
 - 六目标信号生成计划 v1（16 任务）；v1.1 **PROMOTED**：鉴权 E2E、Flyway 正式 migration（BFF 54 项通过）、本地 OIDC issuer 验证 BFF JWT；v1.2 **RUNNING**：租户 RLS、计划级成本协商、通用任务规划器。
 - 循环单测 + API 8 项通过。详见 `docs/memory/2026-12-05_flywheel_loop.md`。
+
+## 2026-12-05 · 飞轮 v1.4（告警 / 多轮稳定性 / 回滚演练）
+- 告警：BFF 新增 `alerting` 包，熔断打开与 Run 错误率超阈值统一告警，含 traceId / severity / 处理建议；写内存台账 + JSONL + 可选 Webhook，同 code 冷却去重；`/api/v1/admin/alerts` 提供查询、即时巡检与演练。真实暂停 python-ai 触发 `AI_CORE_CIRCUIT_OPEN`；BFF 61 项测试通过。
+- 多轮稳定性：`scripts/g1_multi_round_stability.mjs` 串行 3 轮 × 5 真实任务，**15/15 PASS、successRate=1.0**，P50 190.5s / P95 335.0s，成本 ¥1.119436。
+- 回滚演练：`scripts/flywheel_rollback_drill.py` 覆盖自动灰度回滚、人工回滚、迭代门禁回滚→任务回 TODO→重试 PROMOTED，**3/3、rollbackRecoveryRate=1.0**。
+- v1.4 **PROMOTED**，计划 12 DONE / 4 TODO。详见 `docs/memory/2026-12-05_flywheel_v1_4.md`。

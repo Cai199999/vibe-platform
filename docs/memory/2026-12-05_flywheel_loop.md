@@ -77,3 +77,9 @@ POST /api/v1/internal/flywheel/loop/iterations/finish
 - 飞轮负责任务与迭代决策；代码执行仍由 Agent / CI 完成，执行结果
   必须带门禁指标写回。
 - v1.2 的 RLS、计划级成本、通用规划器尚未完成，处于 RUNNING。
+
+## 后续（同日）
+
+- v1.2 / v1.3 / v1.4 均已 PROMOTED；计划进度 12 DONE / 4 TODO。
+- v1.4 的告警、多轮稳定性与回滚演练详见
+  `docs/memory/2026-12-05_flywheel_v1_4.md`。

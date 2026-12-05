@@ -1,5 +1,7 @@
 package com.vibeplatform.bff.resilience;
 
+import com.vibeplatform.bff.alerting.AlertingService;
+import com.vibeplatform.bff.common.TraceContext;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,7 +30,10 @@ public class AiCoreResilienceRegistry {
     private final boolean enabled;
     private final Map<String, AiCoreGuard> guards;
 
-    public AiCoreResilienceRegistry(AiCoreResilienceProperties properties) {
+    public AiCoreResilienceRegistry(
+            AiCoreResilienceProperties properties,
+            AlertingService alertingService
+    ) {
         this.enabled = Boolean.TRUE.equals(properties.enabled());
         LinkedHashMap<String, AiCoreGuard> created = new LinkedHashMap<>();
         created.put(SHORT, guard(
@@ -48,6 +53,12 @@ public class AiCoreResilienceRegistry {
                 properties.runMaxConcurrent(),
                 properties.runAcquireTimeoutMs(),
                 properties
+        ));
+        created.values().forEach(guard -> guard.setOpenListener(
+                channel -> alertingService.notifyCircuitOpen(
+                        channel,
+                        TraceContext.current()
+                )
         ));
         this.guards = Collections.unmodifiableMap(created);
     }

@@ -16,6 +16,17 @@ vibe:
     enabled: ${VIBE_OIDC_ENABLED:false}
     issuer-uri: ${VIBE_OIDC_ISSUER_URI:}
     jwk-set-uri: ${VIBE_OIDC_JWK_SET_URI:}
+  # 告警通道与阈值：熔断 / 错误率超限时写台账、结构化日志与可选 Webhook。
+  alerting:
+    enabled: ${VIBE_ALERTING_ENABLED:true}
+    webhook-url: ${VIBE_ALERT_WEBHOOK_URL:}
+    error-rate-threshold: ${VIBE_ALERT_ERROR_RATE_THRESHOLD:0.5}
+    min-samples: ${VIBE_ALERT_MIN_SAMPLES:5}
+    cooldown-ms: ${VIBE_ALERT_COOLDOWN_MS:600000}
+    check-interval-ms: ${VIBE_ALERT_CHECK_INTERVAL_MS:60000}
+    # 容器以非 root 运行，/app 只读；默认写 /tmp，长期留存请挂卷并覆盖。
+    log-path: ${VIBE_ALERT_LOG:/tmp/vibe-alerts/bff-alerts.jsonl}
+    webhook-timeout-ms: ${VIBE_ALERT_WEBHOOK_TIMEOUT_MS:2000}
 
 spring:
   application:

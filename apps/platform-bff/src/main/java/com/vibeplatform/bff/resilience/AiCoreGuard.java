@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
@@ -39,6 +40,8 @@ public final class AiCoreGuard {
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private final AtomicLong openUntilMillis = new AtomicLong();
     private final AtomicInteger halfOpenInFlight = new AtomicInteger();
+    private volatile Consumer<String> openListener = channel -> {
+    };
 
     public AiCoreGuard(
             String name,
@@ -128,8 +131,22 @@ public final class AiCoreGuard {
         if (current == State.HALF_OPEN || failures >= failureThreshold) {
             if (state.getAndSet(State.OPEN) != State.OPEN) {
                 openUntilMillis.set(clock.getAsLong() + openDurationMs);
+                try {
+                    openListener.accept(name);
+                } catch (RuntimeException ignored) {
+                    // 告警通道故障绝不能影响熔断主流程。
+                }
             }
         }
+    }
+
+    /**
+     * 熔断从非 OPEN 迁移到 OPEN 时回调（每次打开仅一次）。
+     * 回调异常会被吞掉，避免告警/审计故障放大为业务故障。
+     */
+    public void setOpenListener(Consumer<String> listener) {
+        this.openListener = listener == null ? channel -> {
+        } : listener;
     }
 
     /** 仅供只读健康检查 / 管理端点使用。 */
