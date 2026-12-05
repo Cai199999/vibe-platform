@@ -88,6 +88,10 @@ public class FlywheelProxyService {
         return post(BASE + "/feedback", body);
     }
 
+    public JsonNode datasetFromFeedback(Map<String, Object> body) {
+        return post(BASE + "/datasets/from-feedback", body);
+    }
+
     private JsonNode get(String path) {
         try {
             JsonNode body = aiCoreRestClient.get()

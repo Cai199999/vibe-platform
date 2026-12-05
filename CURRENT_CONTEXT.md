@@ -65,7 +65,7 @@ React+Vite → Java21 BFF → Python3.12 FastAPI/LangGraph → Docker 沙盒；�
 前端 72 项 Vitest；Python 795 项全通过；BFF 23 项 Maven 测试；浏览器 E2E PASS：OID 4/4、删除预览消失 257ms、刷新回灌 3.9s、跨文件 Props 命中 App.jsx 调用点且 UserCard.jsx 未改、Direct MOVE 由真实 SDK 拖段落算出 siblingIndex=2，源码与预览同步重排；拖动中候选父容器框与插入线几何断言通过，松手后提示清零。两阶段全链路 E2E PASS：V0 → 冻结 → BACKEND_BINDING 澄清 → 确认（无旧骨架入口）→ Visual CodeGen → live 画布 → 删除组件 + 跨父容器拖拽均 SUCCEEDED（HMR 后父容器已切换）→ 模拟前端工程师新增组件并被 Direct Ops 编辑生效 → 刷新回灌；call-site E2E 增加定义映射完成等待。Direct MOVE E2E 新增上半部抓取回归：`MOVE_E2E_GRAB_RATIO=0.25` 向下拖到末尾仍得到 siblingIndex=2，拖拽中 stub 存在且 pointer-events:none。Direct MOVE E2E 追加尺寸闭环：尺寸面板发出 Fill/Fixed 消息，SET_SIZE 写入 `w-full h-[80px]`，ADD_COMPONENT 带圈选尺寸写入 `w-[200px] h-[50px] min-h-[30px]`；Alt 拖拽发出 `free:true + mode:free`，MOVE_FREE 写入节点 absolute 与父容器 relative。A2A：Applier→DBACoder / BackendCoder、Consistency→Coder、Coder→Architect（契约修订/复核）、Architect→BackendCoder（修订开始/契约确认）均有单测覆盖，失败事件携带 `a2aFeedback`。别名校验：动作端点不产生 JOIN 别名；契约嵌套路由缺 relation 判 CONTRACT_DEFECT；诊断+候选双指纹相同才短路重试。Direct MOVE E2E 追加离线缓冲：删除入队 → 提交修改 → 源码已删且 iframe marker 未丢（noReload=true），证明不再全量重建。草稿检查：真实沙盒中修改 `vibe-source-map.json` 后 raw status 为 M、带 exclude 的 status 为空，确认不再阻塞 begin_draft。
 
 ## 真假边界
-DeepSeek 真实调用；鉴权 Mock；BFF 仅源码快照持久化（Run/指标仍无持久化）；沙盒无 gVisor；未云端部署。
+DeepSeek 真实调用；鉴权 Mock；BFF 持久化项目/源码快照与 Run/审批归档（实时指标仍在内存，库内用于重启回读与保留治理）；沙盒无 gVisor；未云端部署。
 
 ## 下一步
 P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式文档；P1：class/style、wrap、预览/构建验证；存量 Phase 2；Redis/云端。
@@ -280,3 +280,10 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 拒绝写统一决策台账（`a2a_edge / DENY`）；新增 `/api/v1/internal/a2a/gate/check` 与 `/violations`。实测越权边 403、台账 `dec_995bed...` 校验通过。
 - 验证：Python **1082** 项通过；v1.6 **PROMOTED**，飞轮计划 **16/16 DONE**。
 - 下一步：需基于新的六目标复评信号重建计划，否则 `start_iteration` 返回 `LOOP_NO_READY_TASK`。详见 `docs/memory/2026-12-05_flywheel_v1_6.md`。
+
+## 2026-12-05 · 六目标复评 v2 + 飞轮 v1.7
+- 新信号 `six-goals-2026-12-05-v2`：综合 **76 → 84**（G1 82 / G2 78 / G3 81 / G4 82 / G5 88 / G6 91）；人工接受率、真实 IdP、云部署列为外部待办。计划 `plan_8752ea4a9345` 13 任务，v1.7 **PROMOTED**（3 DONE / 10 TODO）。
+- Run/审批归档：Flyway `V3__run_archive.sql`（两表 + 触发器），终态 Run 汇总与 HITL 审批落库；Admin `/api/v1/admin/archive/*`；保留策略默认 Run 90 天 / 审批 180 天，每日 03:30 清理。真实同步 UI Run 已落库，过期行 purge 实测删除 1 条。
+- 租户读取守卫：删除 `TenantGuardJdbcTemplate`（Spring 6 的 update 走私有 3 参 execute，旧实现漏设会话变量），改由 `TenantReadGuardDataSource` 在每次建语句前设置 `@vibe_tenant_id`，并用 `TenantSqlGuard` 拒绝无 tenant_id 谓词的租户表 SELECT。实测全新连接建项目成功、跨租户插入 45000。
+- 反馈数据集：`create_feedback_dataset` 按 caseId 复用输入并叠加 outcome/rating，保留 feedbackId/runId；API `datasets/from-feedback` + BFF Admin 代理。
+- 验证：Python flywheel 定向 34 项通过；BFF 67 项通过（`GlobalExceptionHandlerTest` 在宿主 Java 25 上为既有 Mockito 环境失败）。详见 `docs/memory/2026-12-05_flywheel_v1_7.md`。

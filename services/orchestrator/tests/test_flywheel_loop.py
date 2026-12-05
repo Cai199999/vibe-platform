@@ -82,6 +82,67 @@ class PlannerTests(unittest.TestCase):
                 loop.create_plan("tenant_a", [])
             self.assertEqual(raised.exception.code, "LOOP_SIGNALS_EMPTY")
 
+    def test_chinese_gaps_get_distinct_task_keys(self) -> None:
+        signals = [
+            {
+                "goalId": "G1",
+                "score": 80,
+                "target": 90,
+                "gaps": ["协同粒度仍偏粗"],
+            },
+            {
+                "goalId": "G2",
+                "score": 75,
+                "target": 90,
+                "gaps": ["上下文压缩仍不完整"],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            plan = FlywheelLoop(root).create_plan("tenant_a", signals)
+        keys = [task["key"] for task in plan["tasks"]]
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(len(set(keys)), 2)
+        self.assertTrue(all(key.startswith("gap_zh_") for key in keys))
+
+    def test_new_catalog_covers_post_review_gaps(self) -> None:
+        signals = [
+            {
+                "goalId": "G1",
+                "score": 82,
+                "target": 90,
+                "gaps": ["真实业务任务集只有 5 个，缺跨领域覆盖"],
+            },
+            {
+                "goalId": "G2",
+                "score": 78,
+                "target": 90,
+                "gaps": ["Run / 审批 / 指标未全部落库，缺保留策略"],
+            },
+            {
+                "goalId": "G4",
+                "score": 82,
+                "target": 90,
+                "gaps": ["记忆冲突决策未写入统一决策台账"],
+            },
+            {
+                "goalId": "G6",
+                "score": 91,
+                "target": 92,
+                "gaps": ["协作 bridge 直连 build_feedback，绕过运行时门禁"],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            plan = FlywheelLoop(root).create_plan("tenant_a", signals)
+        tasks = {task["key"]: task for task in plan["tasks"]}
+        self.assertIn("task_set_expansion", tasks)
+        self.assertIn("persistence_retention", tasks)
+        self.assertIn("memory_decision_ledger", tasks)
+        self.assertIn("collaboration_bridge_gate", tasks)
+        self.assertEqual(
+            tasks["collaboration_bridge_gate"]["dependsOnKeys"],
+            ["decision_audit_unify"],
+        )
+
 
 class LoopTests(unittest.TestCase):
     def setUp(self) -> None:

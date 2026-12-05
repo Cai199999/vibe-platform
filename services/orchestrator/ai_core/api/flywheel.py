@@ -47,6 +47,14 @@ class SimulatedDatasetRequest(_CamelModel):
     personaIds: list[str] = Field(default_factory=list)
 
 
+class FeedbackDatasetRequest(_CamelModel):
+    name: str = ""
+    version: str = ""
+    limit: int = 1000
+    includeOutcomes: list[str] = Field(default_factory=list)
+    description: str = ""
+
+
 class CandidateRequest(_CamelModel):
     kind: str
     version: str
@@ -202,6 +210,23 @@ def create_simulated_dataset(
         per_persona=payload.perPersona,
         seed=payload.seed,
         version=payload.version,
+    )
+    return {"tenantId": tenant, "dataset": dataset}
+
+
+@router.post("/datasets/from-feedback", status_code=201)
+def create_feedback_dataset(
+    payload: FeedbackDatasetRequest,
+    tenant: str = Depends(tenant_id),
+) -> dict[str, Any]:
+    dataset = _call(
+        get_flywheel_service().create_feedback_dataset,
+        tenant,
+        name=payload.name,
+        version=payload.version,
+        limit=max(1, min(10_000, int(payload.limit or 1000))),
+        include_outcomes=payload.includeOutcomes,
+        description=payload.description,
     )
     return {"tenantId": tenant, "dataset": dataset}
 

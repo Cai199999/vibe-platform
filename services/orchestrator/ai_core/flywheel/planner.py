@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any, Iterable
 
@@ -57,6 +58,29 @@ TASK_CATALOG: dict[str, list[dict[str, Any]]] = {
                 "成功率不低于 0.9 且延迟有 P50/P95",
             ],
             "gate": {"metric": "successRate", "op": ">=", "value": 0.9},
+        },
+        {
+            "key": "task_set_expansion",
+            "title": "扩展跨领域业务评测任务集",
+            "executor": "eval",
+            "risk": "medium",
+            "keywords": ("任务集", "跨领域", "覆盖"),
+            "acceptance": [
+                "任务集扩展到至少 8 个跨领域场景",
+                "全部任务纳入自动验收并输出 P50/P95 与成本",
+            ],
+            "gate": {"metric": "successRate", "op": ">=", "value": 0.8},
+        },
+        {
+            "key": "feedback_dataset",
+            "title": "真实用户反馈回流评测数据集",
+            "executor": "code",
+            "risk": "low",
+            "keywords": ("反馈", "数据集"),
+            "acceptance": [
+                "用户反馈可脱敏进入数据集版本",
+                "反馈 → 评测 → 灰度链路可追溯",
+            ],
         },
     ],
     "G2": [
@@ -115,6 +139,17 @@ TASK_CATALOG: dict[str, list[dict[str, Any]]] = {
                 "结果写入 G1 / 评测报告",
             ],
             "gate": {"metric": "authE2E", "op": "==", "value": 1},
+        },
+        {
+            "key": "persistence_retention",
+            "title": "Run / 审批 / 指标落库与保留策略",
+            "executor": "code",
+            "risk": "medium",
+            "keywords": ("落库", "保留策略", "持久化"),
+            "acceptance": [
+                "Run / 审批 / 指标写入数据库",
+                "定义保留周期与清理任务",
+            ],
         },
     ],
     "G3": [
@@ -187,6 +222,17 @@ TASK_CATALOG: dict[str, list[dict[str, Any]]] = {
                 "冲突消解结果可追溯",
             ],
         },
+        {
+            "key": "memory_decision_ledger",
+            "title": "记忆冲突决策接入统一台账",
+            "executor": "code",
+            "risk": "low",
+            "keywords": ("记忆", "台账"),
+            "acceptance": [
+                "记忆冲突决策写入统一决策台账",
+                "可按项目 / 租户追溯",
+            ],
+        },
     ],
     "G5": [
         {
@@ -236,6 +282,23 @@ TASK_CATALOG: dict[str, list[dict[str, Any]]] = {
                 "台账可按 Run / 项目回溯",
             ],
         },
+        {
+            "key": "collaboration_bridge_gate",
+            "title": "协作 bridge 接入 A2A 运行时门禁",
+            "executor": "code",
+            "risk": "medium",
+            "keywords": ("bridge", "绕过"),
+            "acceptance": [
+                "build_feedback 入口经过同一允许矩阵校验",
+                "越权调用被拒并写入决策台账",
+            ],
+            "depends_on": ("decision_audit_unify",),
+            "gate": {
+                "metric": "a2aViolationsBlocked",
+                "op": ">=",
+                "value": 1,
+            },
+        },
     ],
 }
 
@@ -263,6 +326,15 @@ def _priority(impact: float, executor: str, risk: str) -> int:
 def _task_id(goal: str, key: str) -> str:
     safe = re.sub(r"[^a-z0-9_]+", "_", key.casefold()).strip("_")
     return f"task_{goal.casefold()}_{safe}"
+
+
+def _gap_slug(gap: str) -> str:
+    """差距文本转稳定 key；纯中文等非 ASCII 文本用哈希避免全部退化成 gap__。"""
+    base = re.sub(r"[^a-z0-9]+", "_", gap.casefold()).strip("_")
+    if base:
+        return base[:40]
+    digest = hashlib.sha1(gap.encode("utf-8")).hexdigest()[:10]
+    return f"zh_{digest}"
 
 
 def decompose_signals(
@@ -340,8 +412,7 @@ def decompose_signals(
         for gap in gaps:
             if gap in matched_gaps:
                 continue
-            slug = re.sub(r"[^a-z0-9]+", "_", gap.casefold())[:40]
-            key = f"gap_{slug}"
+            key = f"gap_{_gap_slug(gap)}"
             if key in seen_keys:
                 continue
             seen_keys.add(key)

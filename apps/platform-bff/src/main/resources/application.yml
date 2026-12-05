@@ -27,6 +27,12 @@ vibe:
     # 容器以非 root 运行，/app 只读；默认写 /tmp，长期留存请挂卷并覆盖。
     log-path: ${VIBE_ALERT_LOG:/tmp/vibe-alerts/bff-alerts.jsonl}
     webhook-timeout-ms: ${VIBE_ALERT_WEBHOOK_TIMEOUT_MS:2000}
+  # Run / 审批归档保留策略：默认每日 03:30 清理过期数据。
+  retention:
+    enabled: ${VIBE_RETENTION_ENABLED:true}
+    run-days: ${VIBE_RETENTION_RUN_DAYS:90}
+    approval-days: ${VIBE_RETENTION_APPROVAL_DAYS:180}
+    cron: ${VIBE_RETENTION_CRON:0 30 3 * * *}
 
 spring:
   application:

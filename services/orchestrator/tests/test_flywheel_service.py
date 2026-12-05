@@ -111,6 +111,66 @@ class FlywheelServiceTest(unittest.TestCase):
             self.service.create_dataset("t", name="empty", cases=[])
         self.assertEqual(ctx.exception.code, "DATASET_EMPTY")
 
+    def test_feedback_dataset_reuses_case_and_keeps_traceability(self) -> None:
+        self.service.create_dataset(
+            "t",
+            name="回归集",
+            version="ds_base",
+            cases=[
+                {
+                    "id": "case_login",
+                    "input": {"title": "手机号登录"},
+                    "expected": {"routes": ["/login"]},
+                    "tags": ["auth"],
+                }
+            ],
+        )
+        self.service.submit_feedback(
+            "t",
+            {
+                "id": "fb_login",
+                "projectId": "p1",
+                "runId": "run_1",
+                "caseId": "case_login",
+                "outcome": "rejected",
+                "rating": 2,
+                "comment": "验证码没有倒计时",
+            },
+        )
+        dataset = self.service.create_feedback_dataset(
+            "t", name="反馈集", version="ds_feedback"
+        )
+        self.assertEqual(dataset["caseCount"], 1)
+        case = dataset["cases"][0]
+        self.assertEqual(case["source"], "user_feedback")
+        self.assertEqual(case["input"], {"title": "手机号登录"})
+        self.assertEqual(case["expected"]["feedbackOutcome"], "rejected")
+        self.assertEqual(case["expected"]["minRating"], 2)
+        self.assertEqual(case["metadata"]["feedbackId"], "fb_login")
+        self.assertEqual(case["metadata"]["runId"], "run_1")
+        self.assertEqual(dataset["sourceLabels"]["userFeedback"], 1)
+        self.assertEqual(dataset["sourceLabels"]["outcomes"]["rejected"], 1)
+        self.assertEqual(self.service.get_dataset("t", "ds_feedback")["caseCount"], 1)
+
+    def test_feedback_dataset_filters_outcomes_and_requires_feedback(self) -> None:
+        with self.assertRaises(FlywheelError) as ctx:
+            self.service.create_feedback_dataset("t")
+        self.assertEqual(ctx.exception.code, "DATASET_NO_FEEDBACK")
+
+        self.service.submit_feedback(
+            "t",
+            {"id": "fb_ok", "outcome": "accepted", "rating": 5, "comment": "很好"},
+        )
+        self.service.submit_feedback(
+            "t",
+            {"id": "fb_bad", "outcome": "rejected", "comment": "按钮错位"},
+        )
+        dataset = self.service.create_feedback_dataset(
+            "t", include_outcomes=["rejected"]
+        )
+        self.assertEqual(dataset["caseCount"], 1)
+        self.assertEqual(dataset["cases"][0]["metadata"]["feedbackId"], "fb_bad")
+
     # ------------------------------------------------------------
     # 闸门
     # ------------------------------------------------------------

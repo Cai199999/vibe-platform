@@ -211,6 +211,113 @@ class FlywheelService:
             },
         )
 
+    def create_feedback_dataset(
+        self,
+        tenant_id: str,
+        *,
+        name: str = "",
+        version: str = "",
+        limit: int = 1000,
+        include_outcomes: Iterable[str] | None = None,
+        description: str = "",
+    ) -> dict[str, Any]:
+        """把真实用户反馈转成数据集版本。
+
+        命中已有 ``caseId`` 时复用原用例的 input / expected，只叠加反馈
+        结果；未命中时用反馈正文作为 input。每条用例保留 feedbackId /
+        runId / projectId，便于从数据集回溯到原始反馈与 Run。
+        """
+        outcomes = {
+            str(item).strip() for item in (include_outcomes or ()) if str(item).strip()
+        }
+        feedback = self.store.list_feedback(tenant_id, limit=limit)
+        case_index: dict[str, dict[str, Any]] = {}
+        for dataset in self.store.list_datasets(tenant_id, limit=10_000):
+            for case in dataset.get("cases") or []:
+                case_id = str(case.get("id") or "")
+                if case_id:
+                    case_index.setdefault(case_id, case)
+
+        cases: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        outcome_counts: dict[str, int] = {}
+        for item in feedback:
+            outcome = str(item.get("outcome") or "")
+            if outcomes and outcome not in outcomes:
+                continue
+            case_id = str(item.get("caseId") or "")
+            fingerprint = f"case:{case_id}" if case_id else f"fb:{item.get('id')}"
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+
+            base = case_index.get(case_id) if case_id else None
+            if base:
+                case_input = dict(base.get("input") or {})
+                expected = dict(base.get("expected") or {})
+                tags = [str(tag) for tag in (base.get("tags") or [])]
+            else:
+                comment = str(item.get("comment") or "").strip()
+                if not comment and not case_id:
+                    continue
+                case_input = {
+                    "feedback": comment or case_id,
+                    "projectId": item.get("projectId") or "",
+                    "runId": item.get("runId") or "",
+                }
+                expected = {}
+                tags = []
+            if outcome:
+                expected["feedbackOutcome"] = outcome
+                outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+            rating = item.get("rating")
+            if rating is not None:
+                expected["minRating"] = rating
+            category = str(item.get("category") or "quality")
+            tags.append(category)
+            source = str(item.get("source") or "api")
+            if source not in tags:
+                tags.append(source)
+
+            cases.append(
+                {
+                    "id": f"fb_{item.get('id')}",
+                    "input": case_input,
+                    "expected": expected,
+                    "source": "user_feedback",
+                    "tags": sorted(set(tags)),
+                    "metadata": {
+                        "feedbackId": item.get("id"),
+                        "caseId": case_id,
+                        "projectId": item.get("projectId") or "",
+                        "runId": item.get("runId") or "",
+                        "rating": rating,
+                        "outcome": outcome,
+                        "redacted": bool(item.get("redacted")),
+                        "createdAt": item.get("createdAt") or "",
+                    },
+                }
+            )
+
+        if not cases:
+            raise FlywheelError(
+                "DATASET_NO_FEEDBACK",
+                "当前租户没有可用于数据集的用户反馈",
+                409,
+            )
+        return self.create_dataset(
+            tenant_id,
+            name=name or "user-feedback",
+            cases=cases,
+            version=version,
+            description=description or "真实用户反馈数据集（source=user_feedback）",
+            source_labels={
+                "userFeedback": len(cases),
+                "outcomes": outcome_counts,
+                "limit": int(limit),
+            },
+        )
+
     def get_dataset(self, tenant_id: str, version: str) -> dict[str, Any]:
         dataset = self.store.get_dataset(tenant_id, version)
         if not dataset:

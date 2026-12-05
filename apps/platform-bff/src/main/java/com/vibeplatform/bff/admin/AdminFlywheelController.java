@@ -57,6 +57,17 @@ public class AdminFlywheelController {
         return wrap(service.ledger(candidateId, limit), requestId);
     }
 
+    /**
+     * 用真实用户反馈生成数据集版本；数据集保留 feedbackId / runId 溯源。
+     */
+    @PostMapping("/datasets/from-feedback")
+    public Map<String, Object> datasetFromFeedback(
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestHeader(name = "X-Request-Id", required = false) String requestId
+    ) {
+        return wrap(service.datasetFromFeedback(body == null ? Map.of() : body), requestId);
+    }
+
     @PostMapping("/candidates/{candidateId}/approve")
     public Map<String, Object> approve(
             @PathVariable String candidateId,

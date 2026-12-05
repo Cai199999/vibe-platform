@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.vibeplatform.bff.admin.AdminMetricsService;
+import com.vibeplatform.bff.archive.RunArchiveService;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,17 +53,20 @@ public class RunService {
     private final ObjectMapper objectMapper;
     private final RunSandboxRegistry runSandboxRegistry;
     private final AdminMetricsService adminMetricsService;
+    private final RunArchiveService runArchiveService;
 
     public RunService(
             @Qualifier("aiCoreRunRestClient") RestClient aiCoreRunRestClient,
             ObjectMapper objectMapper,
             RunSandboxRegistry runSandboxRegistry,
-            AdminMetricsService adminMetricsService
+            AdminMetricsService adminMetricsService,
+            RunArchiveService runArchiveService
     ) {
         this.aiCoreRunRestClient = aiCoreRunRestClient;
         this.objectMapper = objectMapper;
         this.runSandboxRegistry = runSandboxRegistry;
         this.adminMetricsService = adminMetricsService;
+        this.runArchiveService = runArchiveService;
     }
 
     /**
@@ -271,13 +276,57 @@ public class RunService {
             String approvalId,
             JsonNode body
     ) {
-        return postJson(
+        ResponseEntity<JsonNode> response = postJson(
                 APPROVAL_DECISION_PATH,
                 body,
                 "approval decision",
                 runId,
                 approvalId
         );
+        archiveApproval(runId, approvalId, body, response);
+        return response;
+    }
+
+    /**
+     * 审批决策落库；归档失败只告警，不改变 AI Core 的 202 语义。
+     */
+    private void archiveApproval(
+            String runId,
+            String approvalId,
+            JsonNode requestBody,
+            ResponseEntity<JsonNode> response
+    ) {
+        if (runArchiveService == null
+                || !response.getStatusCode().is2xxSuccessful()
+                || response.getBody() == null) {
+            return;
+        }
+        JsonNode approval = response.getBody().path("approval");
+        String status = approval.path("status").asText("");
+        String decidedAtText = approval.path("decidedAt").asText("");
+        Instant decidedAt = null;
+        if (!decidedAtText.isBlank()) {
+            try {
+                decidedAt = Instant.parse(decidedAtText);
+            } catch (DateTimeParseException ignored) {
+                // AI Core 时间格式异常时不阻断审批，只落库状态。
+            }
+        }
+        String decision = requestBody == null ? "" : requestBody.path("decision").asText("");
+        String comment = requestBody == null ? null : requestBody.path("comment").asText(null);
+        try {
+            runArchiveService.archiveApproval(
+                    runId,
+                    approvalId,
+                    status,
+                    decision,
+                    comment,
+                    decidedAt
+            );
+        } catch (RuntimeException ex) {
+            log.warn("审批归档失败 runId={} approvalId={} error={}",
+                    runId, approvalId, ex.getMessage());
+        }
     }
 
     public ResponseEntity<JsonNode> getApprovals(String runId) {

@@ -98,6 +98,45 @@ class FlywheelApiTest(unittest.TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(bad.json()["detail"]["code"], "PERSONA_NOT_FOUND")
 
+    def test_feedback_dataset_over_http(self) -> None:
+        empty = self.client.post(
+            "/api/v1/internal/flywheel/datasets/from-feedback",
+            headers={"X-Tenant-Id": "tenant-empty"},
+            json={"name": "feedback"},
+        )
+        self.assertEqual(empty.status_code, 409)
+        self.assertEqual(empty.json()["detail"]["code"], "DATASET_NO_FEEDBACK")
+
+        self.client.post(
+            "/api/v1/internal/flywheel/feedback",
+            headers={"X-Tenant-Id": "tenant-a"},
+            json={
+                "id": "fb_api_1",
+                "projectId": "p1",
+                "runId": "run_api",
+                "outcome": "rejected",
+                "rating": 2,
+                "comment": "提交按钮没有反馈",
+            },
+        )
+        response = self.client.post(
+            "/api/v1/internal/flywheel/datasets/from-feedback",
+            headers={"X-Tenant-Id": "tenant-a"},
+            json={"name": "feedback", "version": "ds_fb_api"},
+        )
+        self.assertEqual(response.status_code, 201)
+        dataset = response.json()["dataset"]
+        self.assertEqual(dataset["caseCount"], 1)
+        self.assertEqual(dataset["cases"][0]["source"], "user_feedback")
+        self.assertEqual(dataset["cases"][0]["metadata"]["feedbackId"], "fb_api_1")
+        self.assertEqual(dataset["sourceLabels"]["userFeedback"], 1)
+
+        listed = self.client.get(
+            "/api/v1/internal/flywheel/datasets",
+            headers={"X-Tenant-Id": "tenant-a"},
+        )
+        self.assertEqual(listed.json()["count"], 1)
+
     def test_candidate_flow_over_http(self) -> None:
         created = self.client.post(
             "/api/v1/internal/flywheel/candidates",

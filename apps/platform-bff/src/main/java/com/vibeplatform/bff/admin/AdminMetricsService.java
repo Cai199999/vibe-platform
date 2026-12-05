@@ -1,6 +1,7 @@
 package com.vibeplatform.bff.admin;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.vibeplatform.bff.archive.RunArchiveService;
 import com.vibeplatform.bff.run.RunSandboxRegistry;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +21,7 @@ import java.util.Set;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.UsageSummary;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.AgentShare;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.MetricsData;
@@ -61,6 +63,9 @@ public class AdminMetricsService {
 
     private final RunSandboxRegistry sandboxRegistry;
 
+    /** 数据库归档；单测可只传 1 个参数，写库被跳过。 */
+    private final RunArchiveService archiveService;
+
     /** 插入顺序 = 首次观测顺序；淘汰时从最早记录开始。 */
     private final Map<String, MutableRun> runs = new LinkedHashMap<>();
 
@@ -72,7 +77,16 @@ public class AdminMetricsService {
     private boolean demo;
 
     public AdminMetricsService(RunSandboxRegistry sandboxRegistry) {
+        this(sandboxRegistry, null);
+    }
+
+    @Autowired
+    public AdminMetricsService(
+            RunSandboxRegistry sandboxRegistry,
+            RunArchiveService archiveService
+    ) {
         this.sandboxRegistry = sandboxRegistry;
+        this.archiveService = archiveService;
     }
 
     // --------------------------------------------------------
@@ -100,6 +114,7 @@ public class AdminMetricsService {
         }
         Instant eventAt = ts == null ? Instant.now() : ts;
         MutableRun run = touch(runId, defaultAgentId, eventAt);
+        run.eventCount++;
 
         if (payload != null) {
             JsonNode sandboxNode = payload.get("sandboxId");
@@ -122,6 +137,7 @@ public class AdminMetricsService {
             run.terminal = true;
             run.finishedAt = eventAt;
             run.durationMs = durationMillis(run.startedAt, run.finishedAt);
+            archiveRun(run);
         }
     }
 
@@ -192,11 +208,43 @@ public class AdminMetricsService {
         }
         Instant now = Instant.now();
         lastEventAt = later(lastEventAt, now);
+        run.eventCount++;
         run.status = status.toUpperCase(Locale.ROOT);
         if (isTerminal(run.status)) {
             run.terminal = true;
             run.finishedAt = now;
             run.durationMs = durationMillis(run.startedAt, run.finishedAt);
+            archiveRun(run);
+        }
+    }
+
+    /**
+     * 终态 Run 落库；失败只告警，不影响 SSE 与看板实时数据。
+     */
+    private void archiveRun(MutableRun run) {
+        if (archiveService == null) {
+            return;
+        }
+        try {
+            archiveService.archiveRun(new RunArchiveService.RunSnapshot(
+                    run.runId,
+                    run.agentId,
+                    run.agentName,
+                    run.status,
+                    run.sandboxId,
+                    run.startedAt,
+                    run.finishedAt,
+                    run.durationMs,
+                    run.inputTokens,
+                    run.outputTokens,
+                    run.cachedInputTokens,
+                    run.calls,
+                    run.cost,
+                    run.currency,
+                    run.eventCount
+            ));
+        } catch (RuntimeException ex) {
+            log.warn("Run 归档失败 runId={} error={}", run.runId, ex.getMessage());
         }
     }
 
@@ -634,6 +682,7 @@ public class AdminMetricsService {
         private long calls;
         private double cost;
         private String currency = "CNY";
+        private int eventCount;
         private final Set<String> usageKeys = new HashSet<>();
 
         private MutableRun(

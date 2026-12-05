@@ -1,77 +1,73 @@
 {
-  "version": "six-goals-2026-12-05",
-  "source": "docs/memory/2026-12-05_six_goals_review.md",
+  "version": "six-goals-2026-12-05-v2",
+  "source": "docs/memory/2026-12-05_six_goals_review_v2.md",
   "signals": [
     {
       "goalId": "G1",
       "title": "真实业务任务与量化",
-      "score": 78,
+      "score": 82,
       "target": 90,
       "gaps": [
-        "人工接受率仍为 PENDING",
-        "回滚率未触发",
-        "任务集只有 5 个任务、单轮运行"
+        "真实业务任务集只有 5 个，缺跨领域覆盖",
+        "真实用户反馈尚未回流评测数据集"
       ],
-      "evidence": "reports/g1/runs/2026-12-05T02-31-42-726-auto/"
+      "evidence": "reports/flywheel/rollback-drill-20261205T064749Z.json"
     },
     {
       "goalId": "G2",
       "title": "完整后端工程体系",
-      "score": 68,
+      "score": 78,
       "target": 90,
       "gaps": [
-        "正式 migration 仍是 CREATE TABLE IF NOT EXISTS",
-        "OIDC 未接真实 IdP",
-        "租户隔离无 RLS",
-        "生成应用鉴权未跑真实登录 E2E"
+        "租户读取隔离仍依赖仓储谓词，数据库层只拦写",
+        "Run / 审批 / 指标未全部落库，缺保留策略"
       ],
-      "evidence": "apps/platform-bff/src/main/java/com/vibeplatform/bff/identity"
+      "evidence": "apps/platform-bff/src/main/resources/db/migration"
     },
     {
       "goalId": "G3",
       "title": "任务规划与多 Agent",
-      "score": 70,
+      "score": 81,
       "target": 90,
       "gaps": [
-        "缺通用任务规划器",
-        "计划级成本与质量协商未落地",
-        "A2A 允许矩阵仍只读校验"
+        "通用规划器仍是固定模板，缺真实任务评测",
+        "A2A 违规列表仅进程内，跨副本未汇总"
       ],
-      "evidence": "services/orchestrator/ai_core/collaboration"
+      "evidence": "services/orchestrator/ai_core/planning/generic.py"
     },
     {
       "goalId": "G4",
       "title": "上下文工程",
-      "score": 72,
+      "score": 82,
       "target": 90,
       "gaps": [
-        "缺系统化 RAG 召回评估",
-        "记忆冲突与衰减策略未落地"
+        "RAG 召回 1/12 未命中，字段级检索仍不足",
+        "记忆偏好决策未写入统一决策台账"
       ],
-      "evidence": "services/orchestrator/ai_core/flywheel"
+      "evidence": "reports/rag/baseline.json"
     },
     {
       "goalId": "G5",
       "title": "评估与可观测",
-      "score": 80,
+      "score": 88,
       "target": 92,
       "gaps": [
-        "平台自身未接 OTel Span",
-        "无外部告警通道",
-        "自动回归对比未接入发布门禁"
+        "回归对比未接入 CI 发布门禁",
+        "告警 Webhook 未对接真实外部通道",
+        "OTel 遥测仅落本地 JSONL，缺保留与采样策略"
       ],
-      "evidence": "reports/traceability/gis-baseline-iter10-20261205-025349.md"
+      "evidence": "scripts/g1_multi_round_stability.mjs"
     },
     {
       "goalId": "G6",
       "title": "人机协同",
-      "score": 88,
+      "score": 91,
       "target": 92,
       "gaps": [
-        "A2A 允许矩阵仍是只读校验",
-        "HITL 决策协议与审计台账未完全统一"
+        "用户 HITL 决策（澄清/删除确认）未全部写入统一台账",
+        "协作 bridge 直连 build_feedback，绕过运行时门禁"
       ],
-      "evidence": "docs/design/17_A2A协议与问题叙事.md"
+      "evidence": "docs/memory/2026-12-05_flywheel_v1_6.md"
     }
   ]
 }
