@@ -3,10 +3,14 @@ package com.vibeplatform.bff.common;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.vibeplatform.bff.audit.AuditEventRepository;
+import com.vibeplatform.bff.identity.TenantContext;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -32,10 +36,22 @@ public class GlobalExceptionHandler {
             LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String TRACE_HEADER = "X-Trace-Id";
 
+    private static final String TENANT_GUARD_MARKER = "TENANT_GUARD";
+
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<AuditEventRepository> auditProvider;
 
     public GlobalExceptionHandler(ObjectMapper objectMapper) {
+        this(objectMapper, null);
+    }
+
+    @Autowired
+    public GlobalExceptionHandler(
+            ObjectMapper objectMapper,
+            ObjectProvider<AuditEventRepository> auditProvider
+    ) {
         this.objectMapper = objectMapper;
+        this.auditProvider = auditProvider;
     }
 
     /** 请求体字段校验失败：返回字段级提示，不重试。 */
@@ -88,6 +104,43 @@ public class GlobalExceptionHandler {
             HttpServletRequest request
     ) {
         String traceId = traceId(request);
+        String tenantGuardReason = tenantGuardReason(ex);
+        if (tenantGuardReason != null) {
+            String tenantId = TenantContext.currentOrDefault();
+            log.warn(
+                    "tenant guard blocked traceId={} tenant={} method={} path={} reason={}",
+                    traceId,
+                    tenantId,
+                    request.getMethod(),
+                    request.getRequestURI(),
+                    tenantGuardReason
+            );
+            if (auditProvider != null) {
+                AuditEventRepository repository = auditProvider.getIfAvailable();
+                if (repository != null) {
+                    repository.record(
+                            tenantId,
+                            traceId,
+                            actor(request),
+                            request.getMethod(),
+                            request.getRequestURI(),
+                            HttpStatus.FORBIDDEN.value(),
+                            tenantGuardReason
+                    );
+                }
+            }
+            return response(
+                    HttpStatus.FORBIDDEN,
+                    envelope(
+                            "TENANT_ISOLATION_VIOLATION",
+                            "跨租户访问已被数据库隔离策略拦截。",
+                            "AUTH",
+                            "FATAL",
+                            traceId
+                    ),
+                    traceId
+            );
+        }
         // 只记录类型与消息，不打印堆栈；完整诊断由日志平台按 traceId 聚合。
         log.error(
                 "bff unhandled exception traceId={} type={} message={}",
@@ -150,6 +203,28 @@ public class GlobalExceptionHandler {
             return header.length() > 80 ? header.substring(0, 80) : header;
         }
         return "trc_" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /** 从异常链中提取数据库租户守卫的拒绝原因；非守卫异常返回 null。 */
+    private static String tenantGuardReason(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null && message.contains(TENANT_GUARD_MARKER)) {
+                return truncate(message, 240);
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private static String actor(HttpServletRequest request) {
+        String userId = request.getHeader("X-User-Id");
+        if (userId != null && !userId.isBlank()) {
+            return userId.trim();
+        }
+        String role = request.getHeader("X-User-Role");
+        return role == null ? "" : role.trim();
     }
 
     private static String truncate(String value, int max) {

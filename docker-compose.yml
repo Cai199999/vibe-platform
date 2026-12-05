@@ -25,6 +25,7 @@ services:
         CHROMA_WARMUP_ENABLED: ${CHROMA_WARMUP_ENABLED:-false}
     image: vibe-platform/python-ai:dev
     container_name: vibe-python-ai
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-local}
       SERVICE_NAME: python-ai
@@ -216,6 +217,7 @@ services:
       dockerfile: Dockerfile
     image: vibe-platform/java-bff:dev
     container_name: vibe-java-bff
+    restart: unless-stopped
     environment:
       SERVER_PORT: 8080
       APP_ENV: ${APP_ENV:-local}
@@ -282,6 +284,7 @@ services:
       dockerfile: Dockerfile
     image: vibe-platform/platform-web:dev
     container_name: vibe-platform-web
+    restart: unless-stopped
     environment:
       # 浏览器同源请求 /api，由 Vite 代理到容器内的 Java BFF。
       VITE_BFF_PROXY_TARGET: http://java-bff:8080

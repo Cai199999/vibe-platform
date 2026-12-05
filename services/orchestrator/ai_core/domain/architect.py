@@ -257,6 +257,9 @@ class ArchitectRunRequest(CamelModel):
     )
     # 用户在多轮对话一开始选择的项目规模 / 质量分级；确认契约时不再重复询问。
     quality_tier: QualityTier | None = None
+    # 计划级成本 / 质量协商：成本档位与预算上限；空值按质量分级取默认。
+    cost_profile: str = Field(default="", max_length=32)
+    budget_cny: float | None = Field(default=None, ge=0.0)
     # 方案侦察阶段用户选定的复用 / 改造 / 自研方案；空 = 旧客户端直接开始。
     solution_choice: SolutionChoice | None = None
     # 全栈澄清的上下文增强：
@@ -600,6 +603,9 @@ class ArchitectContract(CamelModel):
     quality_tier: QualityTier = "L2_STANDARD"
     # Agent 协作策略：快速通道白名单、澄清要求、风险容忍度、用户语言。
     agent_policy: ArchitectAgentPolicy = Field(default_factory=ArchitectAgentPolicy)
+    # 计划级成本 / 质量协商结果（档位、模型层级、预算与预估成本）。
+    # 随契约冻结，Fullstack / 评测与运行记录读取同一份决策。
+    execution_policy: dict[str, Any] = Field(default_factory=dict)
     status: Literal[
         "AWAITING_CONFIRMATION",
         "CONFIRMED",

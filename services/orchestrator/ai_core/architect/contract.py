@@ -777,6 +777,7 @@ def assemble_contract(
     output_phase: str = "FULL",
     frozen_visual_document: dict[str, Any] | None = None,
     solution_choice: dict[str, Any] | None = None,
+    execution_policy: dict[str, Any] | None = None,
 ) -> ArchitectContract:
     existing_source = project_mode == "EXISTING_SOURCE"
     visual_v0 = output_phase == "VISUAL_V0"
@@ -920,6 +921,8 @@ def assemble_contract(
         output_phase=output_phase,  # type: ignore[arg-type]
         quality_tier=quality_tier,  # type: ignore[arg-type]
         agent_policy=_default_agent_policy(),
+        # 计划级成本 / 质量协商结果随契约冻结，避免执行阶段被悄悄改写。
+        execution_policy=dict(execution_policy or {}),
         status="AWAITING_CONFIRMATION",
         confidence_score=confidence_score,
         threshold=threshold,

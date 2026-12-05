@@ -61,6 +61,8 @@ from ai_core.config import Settings, get_settings
 from ai_core.error_envelope import attach_error_envelope, envelope_from_code
 from ai_core.domain.scope import scoped_checkpoint_key
 from ai_core.observability.fullstack_metrics import FULLSTACK_METRICS
+from ai_core.planning.generic import PlanningError
+from ai_core.planning.negotiation import negotiate_plan_profile
 from ai_core.ports.rag import RAGProviderError
 from ai_core.ports.sandbox import SandboxProvider
 
@@ -264,6 +266,23 @@ def find_visual_v0_snapshot_for_project(
     return latest[1], latest[2]
 
 
+class ArchitectPlanPolicyError(ArchitectServiceError):
+    code = "ARCHITECT_PLAN_POLICY_INVALID"
+    status_code = 400
+
+
+def _negotiate_execution_policy(request: Any) -> dict[str, Any]:
+    """计划启动时协商成本 / 质量档位；结果随契约与运行记录持久化。"""
+    try:
+        return negotiate_plan_profile(
+            quality_tier=getattr(request, "quality_tier", "") or "",
+            requested_profile=getattr(request, "cost_profile", "") or "",
+            budget_cny=getattr(request, "budget_cny", None),
+        )
+    except PlanningError as exc:
+        raise ArchitectPlanPolicyError(exc.message) from exc
+
+
 class ArchitectService:
     """Architect 执行入口。"""
 
@@ -385,6 +404,7 @@ class ArchitectService:
                 "outputPhase": active.output_phase,
                 "qualityTier": request.quality_tier or "",
                 "qualityTierRequired": not bool(request.quality_tier),
+                "executionPolicy": _negotiate_execution_policy(request),
             },
             dedupe_key=f"architect.started:{run_id}",
         )
@@ -1407,6 +1427,8 @@ def _initial_state(active: ActiveArchitectRun, bundle: Any) -> dict[str, Any]:
         # 仍回退到契约确认阶段。
         "quality_tier": request.quality_tier or "",
         "quality_tier_selected": bool(request.quality_tier),
+        # 计划级成本 / 质量协商结果：契约装配时原样写入 executionPolicy。
+        "execution_policy": _negotiate_execution_policy(request),
         # 方案侦察阶段用户选定的复用 / 改造 / 自研方案；空 = 未做侦察。
         "solution_choice": (
             request.solution_choice.model_dump(mode="json", by_alias=True)

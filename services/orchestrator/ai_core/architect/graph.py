@@ -1670,6 +1670,7 @@ class ArchitectGraphRunner:
             output_phase=str(state.get("output_phase") or "FULL"),
             frozen_visual_document=dict(state.get("visual_document") or {}),
             solution_choice=dict(state.get("solution_choice") or {}),
+            execution_policy=dict(state.get("execution_policy") or {}),
         )
         contract_payload = contract.model_dump(mode="json", by_alias=True)
         self._emit(

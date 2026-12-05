@@ -1,13 +1,21 @@
 package com.vibeplatform.bff.common;
 
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.vibeplatform.bff.audit.AuditEventRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +32,35 @@ class GlobalExceptionHandlerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(new BoomController())
                 .setControllerAdvice(new GlobalExceptionHandler(objectMapper))
                 .build();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void tenantGuardViolationReturnsForbiddenAndWritesAudit() throws Exception {
+        ObjectMapper objectMapper = new ObjectMapper();
+        AuditEventRepository repository = mock(AuditEventRepository.class);
+        ObjectProvider<AuditEventRepository> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(repository);
+        MockMvc guarded = MockMvcBuilders.standaloneSetup(new TenantGuardController())
+                .setControllerAdvice(new GlobalExceptionHandler(objectMapper, provider))
+                .build();
+
+        guarded.perform(get("/test/tenant-guard")
+                        .header("X-Trace-Id", "trc_tenant_guard")
+                        .header("X-User-Id", "user_a"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("TENANT_ISOLATION_VIOLATION"))
+                .andExpect(jsonPath("$.traceId").value("trc_tenant_guard"));
+
+        verify(repository).record(
+                eq("tenant_local"),
+                eq("trc_tenant_guard"),
+                eq("user_a"),
+                eq("GET"),
+                eq("/test/tenant-guard"),
+                eq(403),
+                contains("TENANT_GUARD")
+        );
     }
 
     @Test
@@ -46,6 +83,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/boom")
         String boom() {
             throw new IllegalStateException("jdbc:mysql://root:root@127.0.0.1");
+        }
+    }
+
+    @RestController
+    public static class TenantGuardController {
+        @GetMapping("/test/tenant-guard")
+        String blocked() {
+            throw new DataIntegrityViolationException(
+                    "TENANT_GUARD: projects update tenant mismatch"
+            );
         }
     }
 }

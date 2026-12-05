@@ -18,6 +18,8 @@ public record ArchitectStartRequest(
         JsonNode uiHistory,
         JsonNode knowledgeDocuments,
         String qualityTier,
+        String costProfile,
+        Double budgetCny,
         JsonNode solutionChoice,
         JsonNode options,
         String projectMode,

@@ -47,6 +47,7 @@ class FlywheelLoop:
         *,
         version: str = "v1",
         source: str = "",
+        execution_policy: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             plan = decompose_signals(signals, version=version, source=source)
@@ -57,6 +58,9 @@ class FlywheelLoop:
                 400,
             ) from exc
         plan["tenantId"] = tenant_id
+        # 计划级成本 / 质量协商结果随计划持久化，迭代与运行记录共享同一份决策。
+        if execution_policy:
+            plan["executionPolicy"] = dict(execution_policy)
         self.store.save_plan(tenant_id, plan)
         state = self.store.get_loop_state(tenant_id)
         state.update(
@@ -74,7 +78,10 @@ class FlywheelLoop:
             tenant_id,
             "plan.created",
             planId=plan["planId"],
-            detail=plan.get("summary") or {},
+            detail={
+                **(plan.get("summary") or {}),
+                "executionPolicy": plan.get("executionPolicy") or {},
+            },
         )
         return plan
 
@@ -141,7 +148,10 @@ class FlywheelLoop:
             planId=plan["planId"],
             iterationId=iteration["iterationId"],
             taskIds=iteration["taskIds"],
-            detail={"version": iteration["version"]},
+            detail={
+                "version": iteration["version"],
+                "executionPolicy": plan.get("executionPolicy") or {},
+            },
         )
         iteration["tasks"] = selected
         return iteration

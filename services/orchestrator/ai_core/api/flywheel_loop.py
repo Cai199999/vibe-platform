@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from ai_core.flywheel.loop import get_flywheel_loop
 from ai_core.flywheel.service import FlywheelError
 from ai_core.api.flywheel import _call, tenant_id
+from ai_core.planning.generic import PlanningError
+from ai_core.planning.negotiation import negotiate_plan_profile
 
 router = APIRouter(prefix="/api/v1/internal/flywheel/loop", tags=["flywheel-loop"])
 
@@ -31,6 +33,11 @@ class PlanRequest(_CamelModel):
     signals: list[GoalSignal]
     version: str = "v1"
     source: str = ""
+    # 计划级成本 / 质量协商：留空时按质量档位取默认值。
+    qualityTier: str = ""
+    executionProfile: str = ""
+    budgetCny: float | None = None
+    baseCostCny: float = 0.2
 
 
 class IterationRequest(_CamelModel):
@@ -53,14 +60,30 @@ def create_plan(
     payload: PlanRequest,
     tenant: str = Depends(tenant_id),
 ) -> dict[str, Any]:
+    try:
+        execution_policy = negotiate_plan_profile(
+            quality_tier=payload.qualityTier,
+            requested_profile=payload.executionProfile,
+            budget_cny=payload.budgetCny,
+            base_cost_cny=payload.baseCostCny,
+            task_count=max(1, len(payload.signals)),
+        )
+    except PlanningError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     plan = _call(
         get_flywheel_loop().create_plan,
         tenant,
         [item.model_dump() for item in payload.signals],
         version=payload.version,
         source=payload.source,
+        execution_policy=execution_policy,
     )
-    return {"tenantId": tenant, "plan": plan}
+    return {"tenantId": tenant, "plan": plan, "executionPolicy": execution_policy}
 
 
 @router.get("/plans")
