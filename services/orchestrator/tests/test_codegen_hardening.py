@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ai_core.fullstack.coders import _AI_BACKEND_MIDDLEWARE
+from ai_core.fullstack.coders import _AI_BACKEND_MIDDLEWARE, _AI_BACKEND_ROUTES
 from ai_core.fullstack.templates import (
     EXPRESS_SERVER_TEMPLATE,
     GENERATED_API_TEST_TEMPLATE,
@@ -46,6 +46,17 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("OPENAI_BASE_URL", _AI_BACKEND_MIDDLEWARE)
         self.assertIn("baseURL", _AI_BACKEND_MIDDLEWARE)
         self.assertIn("AI_NOT_CONFIGURED", _AI_BACKEND_MIDDLEWARE)
+
+    def test_ai_chat_has_timeout_retry_budget_and_usage(self) -> None:
+        self.assertIn("OPENAI_TIMEOUT_MS", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("timeout: AI_TIMEOUT_MS", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("isRetryableAIError", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("attempt <= 3", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("max_tokens: AI_MAX_TOKENS", _AI_BACKEND_ROUTES)
+        self.assertIn("AI_CONTEXT_MAX_CHARS", _AI_BACKEND_ROUTES)
+        self.assertIn("usage: completion.usage", _AI_BACKEND_ROUTES)
+        self.assertIn("latencyMs", _AI_BACKEND_ROUTES)
+        self.assertIn("OPENAI_SYSTEM_PROMPT", _AI_BACKEND_MIDDLEWARE)
 
     def test_validation_error_returns_422_envelope(self) -> None:
         self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)

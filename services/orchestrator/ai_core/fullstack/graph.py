@@ -1314,6 +1314,7 @@ class FullstackGraphRunner:
                         collection_endpoints=collection_endpoints,
                         collection_fields=collection_fields,
                         collection_relations=collection_relations,
+                        ai_chat_enabled=bool(contract.include_ai_capability),
                     )
                 except VisualCodegenGateUnavailable as exc:
                     raise FullstackGenerationError(

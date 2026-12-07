@@ -365,6 +365,32 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("<select", quick_create)
         self.assertIn("relation.label", quick_create)
 
+    def test_ai_capability_injects_real_chat_panel(self) -> None:
+        page = VisualNode(
+            id="nd_root",
+            type="page",
+            name="客服页面",
+            children=[VisualNode(id="nd_title", type="text", name="客服")],
+        )
+        document = VisualDocument(doc_id="vdoc_ai_chat", title="AI 客服", root=page)
+        frozen = freeze_visual_document(document)
+
+        compiled = compile_visual_document(
+            frozen,
+            include_interactions=True,
+            ai_chat_enabled=True,
+        )
+
+        app = compiled.files["src/App.jsx"]
+        panel = compiled.files["src/AiChatPanel.jsx"]
+        self.assertIn("import AiChatPanel from './AiChatPanel.jsx'", app)
+        self.assertIn("<AiChatPanel />", app)
+        self.assertIn("/api/v1/ai/chat", panel)
+        self.assertIn("messages", panel)
+        self.assertIn("思考中", panel)
+        self.assertIn("清空对话", panel)
+        self.assertIn("请求失败", panel)
+
     def test_stack_capabilities_match_default_codegen_stack(self) -> None:
         capabilities = get_stack_capabilities()
         self.assertIn("Node", capabilities.default["backend"])

@@ -341,3 +341,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 全栈工程新增 `tests/api.test.mjs`（node:test）：健康、422、核心 CRUD、分页、AI 无 Key 503；自动登录鉴权工程。`npm test` 统一为 `node --test`，BuildVerifier 在 build 后执行并记录 `fullstack.tests.passed`。真实 todo：自动测试 1292ms 通过，沙盒 `npm test` 4/4。
 - AI 应用新增 `OPENAI_BASE_URL`（DeepSeek/兼容网关）；G1 任务集增加 `ai_agent`（9 个）。真实生成 AI 客服 Agent，以 DeepSeek Key + `https://api.deepseek.com` 调用 `/api/v1/ai/chat` 返回 200 与真实模型回答。边界：仅 OpenAI 兼容接口，未做通用 OpenAPI 第三方接入。
 - 全量 Python **1120** 项通过。详见 `docs/memory/2026-12-07_generated_tests_and_ai_agent.md`。
+
+## 2026-12-07 · AI Agent P0（聊天接线 + 后端稳态）
+- AI 契约自动注入 `AiChatPanel`：真实调用 `/api/v1/ai/chat`，多轮消息、loading、错误、清空、Enter 发送；不再只是静态视觉节点。
+- 后端新增 `OPENAI_TIMEOUT_MS`、3 次 429/5xx 退避重试、`OPENAI_MAX_TOKENS`、`AI_CONTEXT_MAX_CHARS` 上下文裁剪、默认 system prompt；响应带 `usage/latencyMs/contextMessages`。
+- 验证：Playwright mock 上游问候/回显/回复/清空/错误全过（0 page error）；真实 DeepSeek 200、服务端 686ms、67 tokens；生成测试 AI 503 用例通过；全量 Python **1122**。仍未做流式、持久化、AI 质量金标与工具调用。详见 `docs/memory/2026-12-07_generated_tests_and_ai_agent.md`。

@@ -50,3 +50,43 @@
 - 生成工程测试 4/4；真实 Agent chat 200。
 - 本轮 AI 运行关闭了 G1 UI 验收（`G1_UI_ACCEPTANCE=0`），未做聊天
   界面 Playwright 交互验收。
+
+## AI Agent P0 优化（同日追加）
+
+### 交互接线
+
+- `compile_visual_document` 新增 `ai_chat_enabled`：AI 契约自动生成
+  `src/AiChatPanel.jsx` 并在首个页面渲染。
+- 面板真实调用 `/api/v1/ai/chat`：维护多轮 messages、loading
+  “思考中…”、错误提示、Enter 发送 / Shift+Enter 换行、清空对话。
+- 不再只有静态 `MessageInput/SendButton` 视觉节点。
+
+### 后端稳态
+
+- `OPENAI_TIMEOUT_MS`（默认 30s）请求超时；
+- 429/5xx/网络错误最多 3 次、400ms×attempt 退避；
+- `OPENAI_MAX_TOKENS`（默认 800）；
+- `AI_CONTEXT_MAX_CHARS`（默认 24000）从最旧消息开始裁剪；
+- 默认 system prompt（`OPENAI_SYSTEM_PROMPT` 可覆盖）；
+- 响应返回 `usage`、`latencyMs`、`contextMessages`；
+- env 示例 / 部署文档 / manifest 同步。
+
+### 验证
+
+- 真实生成 `ai_agent`（160s，Architect ¥0.05058）：32 个文件，
+  `AiChatPanel.jsx` 已注入，`<AiChatPanel />` 出现在 App.jsx。
+- Playwright（mock 上游）：初始问候、用户消息回显、助手回复、
+  清空对话、错误提示全部通过，0 page error。
+- 真实 DeepSeek：200，810ms（服务端 `latencyMs=686`），
+  usage 39+28=67 tokens，`contextMessages=2`；system prompt 生效，
+  不编造退货政策。
+- 生成测试含 “AI chat endpoint ... fails closed without key”，
+  BuildVerifier 自动测试 **1681ms 通过**。
+- 全量 Python **1122 项通过**。
+
+### 仍未做
+
+- 流式输出（SSE）；
+- 对话落库与历史摘要；
+- 金标 AI 质量评测（相关性/幻觉/多轮一致性）；
+- 工具调用 / RAG。

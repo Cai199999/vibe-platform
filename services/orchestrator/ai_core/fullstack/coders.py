@@ -2397,6 +2397,34 @@ const aiNotConfigured = (response) =>
     code: 'AI_NOT_CONFIGURED',
     message: 'AI 能力尚未配置，请设置 OPENAI_API_KEY 后重试',
   })
+const AI_TIMEOUT_MS = Math.max(1000, Number(process.env.OPENAI_TIMEOUT_MS || 30000))
+const AI_MAX_TOKENS = Math.max(64, Number(process.env.OPENAI_MAX_TOKENS || 800))
+const AI_CONTEXT_MAX_CHARS = Math.max(
+  4000,
+  Number(process.env.AI_CONTEXT_MAX_CHARS || 24000),
+)
+const AI_SYSTEM_PROMPT = String(
+  process.env.OPENAI_SYSTEM_PROMPT ||
+    '你是专业、简洁的客服助手。只基于用户提供的信息回答，不编造事实；不确定时请说明。',
+).trim()
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const isRetryableAIError = (error) =>
+  !error?.status || error.status === 429 || Number(error.status) >= 500
+const createChatCompletion = async (client, payload) => {
+  let lastError = null
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await client.chat.completions.create(payload, {
+        timeout: AI_TIMEOUT_MS,
+      })
+    } catch (error) {
+      lastError = error
+      if (!isRetryableAIError(error) || attempt === 3) throw error
+      await sleep(400 * attempt)
+    }
+  }
+  throw lastError
+}
 const aiUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -2445,17 +2473,39 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
       message: 'messages 不能为空',
     })
   }
+  const finalMessages = AI_SYSTEM_PROMPT
+    ? [{ role: 'system', content: AI_SYSTEM_PROMPT }, ...messages]
+    : messages
+  // 上下文预算：从最旧的消息开始丢弃，始终保留 system 与最后一条。
+  let budget = finalMessages.reduce(
+    (total, item) => total + item.content.length,
+    0,
+  )
+  let start = AI_SYSTEM_PROMPT ? 1 : 0
+  while (
+    budget > AI_CONTEXT_MAX_CHARS &&
+    finalMessages.length - start > 1
+  ) {
+    budget -= finalMessages[start].content.length
+    start += 1
+  }
+  const contextMessages = finalMessages.slice(start - (AI_SYSTEM_PROMPT ? 1 : 0))
+  const startedAt = Date.now()
   try {
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletion(client, {
       model: AI_MODEL,
-      messages,
+      messages: contextMessages,
       temperature: 0.3,
+      max_tokens: AI_MAX_TOKENS,
     })
     response.json({
       success: true,
       data: {
         content: completion.choices?.[0]?.message?.content || '',
         model: completion.model || AI_MODEL,
+        usage: completion.usage || null,
+        latencyMs: Date.now() - startedAt,
+        contextMessages: contextMessages.length,
       },
     })
   } catch (error) {
@@ -3353,7 +3403,15 @@ def generate_backend_bundle(
             "ai": {
                 "enabled": bool(ai["enabled"]),
                 "model": "gpt-4o-mini",
-                "env": ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"],
+                "env": [
+                    "OPENAI_API_KEY",
+                    "OPENAI_BASE_URL",
+                    "OPENAI_MODEL",
+                    "OPENAI_TIMEOUT_MS",
+                    "OPENAI_MAX_TOKENS",
+                    "AI_CONTEXT_MAX_CHARS",
+                    "OPENAI_SYSTEM_PROMPT",
+                ],
                 "routes": [
                     {"method": method, "path": path, "source": source}
                     for method, path, source in ai["routes_registered"]
@@ -5471,6 +5529,10 @@ def generate_infra_bundle(contract: ArchitectContract) -> GeneratedBundle:
             "OPENAI_API_KEY=\n"
             "OPENAI_BASE_URL=\n"
             "OPENAI_MODEL=gpt-4o-mini\n"
+            "OPENAI_TIMEOUT_MS=30000\n"
+            "OPENAI_MAX_TOKENS=800\n"
+            "AI_CONTEXT_MAX_CHARS=24000\n"
+            "OPENAI_SYSTEM_PROMPT=\n"
         )
         deploy_guide += (
             "\n## AI 能力\n\n"

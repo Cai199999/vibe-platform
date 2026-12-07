@@ -1553,6 +1553,151 @@ export default function QuickCreate({ endpoint, fields = [], relations = [] }) {
 """
 
 
+def _render_ai_chat_panel_jsx() -> str:
+    """AI-Native 对话面板：真实调用 /api/v1/ai/chat，维护多轮消息。"""
+    return """import { useState } from 'react'
+
+const INITIAL_MESSAGES = [
+  {
+    role: 'assistant',
+    content: '你好，我是 AI 客服助手。请输入你的问题，我会尽量简洁地回答。',
+  },
+]
+
+const panelStyle = {
+  border: '1px solid #cbd5e1',
+  borderRadius: 14,
+  background: '#fff',
+  padding: 16,
+  display: 'grid',
+  gap: 12,
+  marginTop: 16,
+}
+const listStyle = {
+  display: 'grid',
+  gap: 8,
+  maxHeight: 360,
+  overflowY: 'auto',
+}
+const inputStyle = {
+  width: '100%',
+  minHeight: 64,
+  padding: '8px 10px',
+  border: '1px solid #cbd5e1',
+  borderRadius: 8,
+  resize: 'vertical',
+}
+
+export default function AiChatPanel({ endpoint = '/api/v1/ai/chat' }) {
+  const [messages, setMessages] = useState(INITIAL_MESSAGES)
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const send = async () => {
+    const text = input.trim()
+    if (!text || busy) return
+    const next = [...messages, { role: 'user', content: text }]
+    setMessages(next)
+    setInput('')
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: next }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data.message || `HTTP ${response.status}`)
+      }
+      const answer =
+        (data.data && data.data.content) || data.content || '（空回复）'
+      setMessages([...next, { role: 'assistant', content: answer }])
+    } catch (cause) {
+      setError(String(cause.message || cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const clear = () => {
+    if (busy) return
+    setMessages(INITIAL_MESSAGES)
+    setError('')
+    setInput('')
+  }
+
+  return (
+    <section data-ai-chat style={panelStyle}>
+      <header
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <strong>AI 客服助手</strong>
+        <button type="button" onClick={clear} disabled={busy}>
+          清空对话
+        </button>
+      </header>
+      <div style={listStyle}>
+        {messages.map((message, index) => (
+          <div
+            key={`${message.role}-${index}`}
+            style={{
+              justifySelf: message.role === 'user' ? 'end' : 'start',
+              maxWidth: '85%',
+              padding: '8px 12px',
+              borderRadius: 10,
+              background: message.role === 'user' ? '#dbeafe' : '#f1f5f9',
+            }}
+          >
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              {message.role === 'user' ? '你' : '助手'}
+            </div>
+            <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
+              {message.content}
+            </p>
+          </div>
+        ))}
+        {busy && <p style={{ color: '#64748b' }}>思考中…</p>}
+      </div>
+      {error && (
+        <p style={{ color: '#b91c1c', margin: 0 }}>请求失败：{error}</p>
+      )}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          send()
+        }}
+        style={{ display: 'grid', gap: 8 }}
+      >
+        <textarea
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              send()
+            }
+          }}
+          placeholder="请输入问题，Enter 发送，Shift+Enter 换行"
+          style={inputStyle}
+        />
+        <button type="submit" disabled={busy || !input.trim()}>
+          {busy ? '思考中…' : '发送'}
+        </button>
+      </form>
+    </section>
+  )
+}
+"""
+
+
 def _render_upload_panel_jsx() -> str:
     """通用上传组件：路径参数 + 文件选择 + FormData POST。"""
     return """import { useState } from 'react'
@@ -1805,8 +1950,10 @@ class _ReactCompiler:
         collection_endpoints: Iterable[str] | None = None,
         collection_fields: Mapping[str, Iterable[str]] | None = None,
         collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
+        ai_chat_enabled: bool = False,
     ) -> None:
         self.document = document
+        self.ai_chat_enabled = bool(ai_chat_enabled)
         self.include_interactions = include_interactions
         self.collection_fields = {
             str(key): [str(item) for item in values]
@@ -2153,6 +2300,8 @@ class _ReactCompiler:
             lines.append("import DataList from './DataList.jsx'")
         if self.has_quick_create:
             lines.append("import QuickCreate from './QuickCreate.jsx'")
+        if self.ai_chat_enabled:
+            lines.append("import AiChatPanel from './AiChatPanel.jsx'")
         if self.has_upload:
             lines.append("import UploadPanel from './UploadPanel.jsx'")
         lines.append("")
@@ -2175,7 +2324,8 @@ class _ReactCompiler:
                 )
                 endpoints = self.page_collection_endpoints.get(_page_id, ())
                 uploads = self.page_upload_endpoints.get(_page_id, ())
-                if endpoints or uploads:
+                include_ai = self.ai_chat_enabled and index == 0
+                if endpoints or uploads or include_ai:
                     lines.append("    <>")
                     lines.extend(self._render_node(root, 6))
                     for endpoint in endpoints[:2]:
@@ -2205,6 +2355,8 @@ class _ReactCompiler:
                             + _js_string(upload["label"])
                             + " />"
                         )
+                    if include_ai:
+                        lines.append("      <AiChatPanel />")
                     lines.append("    </>")
                 else:
                     lines.extend(self._render_node(root, 4))
@@ -2266,7 +2418,7 @@ class _ReactCompiler:
                 self.page_collection_endpoints.get(pages[0][0], ()) if pages else ()
             )
             uploads = self.page_upload_endpoints.get(pages[0][0], ()) if pages else ()
-            if endpoints or uploads:
+            if endpoints or uploads or self.ai_chat_enabled:
                 lines.append("    <>")
                 if root is not None:
                     lines.extend(self._render_node(root, 6))
@@ -2295,6 +2447,8 @@ class _ReactCompiler:
                         + _js_string(upload["label"])
                         + " />"
                     )
+                if self.ai_chat_enabled:
+                    lines.append("      <AiChatPanel />")
                 lines.append("    </>")
             elif root is not None:
                 lines.extend(self._render_node(root, 4))
@@ -2331,6 +2485,8 @@ class _ReactCompiler:
             files["src/DataList.jsx"] = _render_data_list_jsx()
         if self.has_quick_create:
             files["src/QuickCreate.jsx"] = _render_quick_create_jsx()
+        if self.ai_chat_enabled:
+            files["src/AiChatPanel.jsx"] = _render_ai_chat_panel_jsx()
         if self.has_upload:
             files["src/UploadPanel.jsx"] = _render_upload_panel_jsx()
         # 领域扩展可自带组件文件（如数据图层），只在扩展被使用时写入。
@@ -2561,6 +2717,7 @@ def compile_visual_document(
     collection_endpoints: Iterable[str] | None = None,
     collection_fields: Mapping[str, Iterable[str]] | None = None,
     collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
+    ai_chat_enabled: bool = False,
 ) -> VisualCompileResult:
     """确定性编译，并通过 Babel AST 门禁。
 
@@ -2590,6 +2747,7 @@ def compile_visual_document(
             collection_endpoints=collection_endpoints,
             collection_fields=collection_fields,
             collection_relations=collection_relations,
+            ai_chat_enabled=ai_chat_enabled,
         ).compile()
         primary = _apply_stack_dependencies(
             primary,
