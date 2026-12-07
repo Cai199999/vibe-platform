@@ -68,6 +68,10 @@ class VisualV0DeterministicTest(unittest.TestCase):
         self.assertTrue(report.ok, report.errors)
         root = result.visual_document.get("root") or {}
         self.assertEqual(root.get("type"), "page")
+        # 模型漏 implementation_path 时按路由确定性补齐，避免整轮失败。
+        self.assertEqual(len(result.implementation_path), 1)
+        self.assertIn("求职工作台", result.implementation_path[0].title)
+        self.assertTrue(any("确定性补齐" in item for item in result.assumptions))
 
     def test_home_block_fallback_adds_summary_component(self) -> None:
         """V0 首页只有卡片时，确定性补 summary，而不是直接失败。"""
@@ -78,9 +82,7 @@ class VisualV0DeterministicTest(unittest.TestCase):
                 {"name": "筛选栏", "role": "filter", "page": "/"},
             ],
         )
-        patched = _with_v0_home_block(
-            draft, project_id="proj_v0", title="客户管理"
-        )
+        patched = _with_v0_home_block(draft, project_id="proj_v0", title="客户管理")
         self.assertEqual(len(patched.components), 3)
         added = patched.components[-1]
         self.assertEqual(added["role"], "summary")
@@ -90,7 +92,9 @@ class VisualV0DeterministicTest(unittest.TestCase):
         # 虚拟树必须真的包含新增区块，而不是只改契约列表。
         report = validate_visual_document(patched.visual_document)
         self.assertTrue(report.ok, report.errors)
-        self.assertIn("数据概览", json.dumps(patched.visual_document, ensure_ascii=False))
+        self.assertIn(
+            "数据概览", json.dumps(patched.visual_document, ensure_ascii=False)
+        )
 
     def test_non_v0_phase_is_untouched(self) -> None:
         draft = _draft()

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from ai_core.config import Settings, get_settings
+from ai_core.decisions import DECISION_MEMORY_PREFERENCE
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,7 @@ class ProjectMemory:
         project_id: str | None,
         *,
         sandbox_id: str | None = None,
+        decision_ledger: Any | None = None,
     ) -> None:
         tenant = _safe_segment(tenant_id, "local")
         project = _safe_segment(
@@ -129,6 +131,8 @@ class ProjectMemory:
         self.tenant_id = tenant
         self.project_id = project
         self.directory = Path(root).expanduser().resolve() / tenant / project
+        # 冲突消解 / 淘汰同时写入统一决策台账；测试可注入临时台账。
+        self._decision_ledger = decision_ledger
         self._lock = threading.RLock()
 
     # --------------------------------------------------------
@@ -459,12 +463,12 @@ class ProjectMemory:
                 candidates,
                 key=lambda item: (item["effectiveCount"], item["lastSeen"]),
             )
-            top = [item for item in candidates if item["effectiveCount"] == chosen["effectiveCount"]]
-            reason = (
-                "recent_tiebreak"
-                if len(top) > 1
-                else "highest_effective_count"
-            )
+            top = [
+                item
+                for item in candidates
+                if item["effectiveCount"] == chosen["effectiveCount"]
+            ]
+            reason = "recent_tiebreak" if len(top) > 1 else "highest_effective_count"
             records.append(
                 {
                     "type": "preference.conflict.resolved",
@@ -524,8 +528,7 @@ class ProjectMemory:
             self._append(
                 self.preference_decisions_path,
                 "".join(
-                    json.dumps(record, ensure_ascii=False) + "\n"
-                    for record in records
+                    json.dumps(record, ensure_ascii=False) + "\n" for record in records
                 ),
             )
         except OSError:
@@ -533,6 +536,71 @@ class ProjectMemory:
             logger.warning(
                 "写入偏好决策台账失败 path=%s", self.preference_decisions_path
             )
+        self._record_decisions(records)
+
+    def _record_decisions(self, records: list[dict[str, Any]]) -> None:
+        """把冲突消解 / 淘汰同步到统一决策台账（哈希链、跨项目可查）。
+
+        记忆目录里的 ``preference_decisions.jsonl`` 只服务于单个项目，
+        统一台账才能回答“跨项目为什么默认成了这个值”。台账写入失败
+        同样只告警，不影响偏好本身。
+        """
+        ledger = self._decision_ledger_or_none()
+        if ledger is None:
+            return
+        source = str(self.preference_decisions_path)
+        for record in records:
+            record_type = str(record.get("type") or "")
+            key = str(record.get("key") or "")
+            try:
+                if record_type == "preference.conflict.resolved":
+                    ledger.record(
+                        tenant_id=self.tenant_id,
+                        kind=DECISION_MEMORY_PREFERENCE,
+                        subject=f"preference:{key}",
+                        outcome="SELECT",
+                        actor="memory",
+                        reason=str(record.get("reason") or ""),
+                        evidence=[source],
+                        alternatives=record.get("candidates") or (),
+                        metadata={
+                            "projectId": self.project_id,
+                            "memoryKey": key,
+                            "chosen": record.get("chosen"),
+                            "source": "context_memory",
+                        },
+                    )
+                elif record_type == "preference.pruned":
+                    ledger.record(
+                        tenant_id=self.tenant_id,
+                        kind=DECISION_MEMORY_PREFERENCE,
+                        subject=f"preference:{key}",
+                        outcome="PRUNE",
+                        actor="memory",
+                        reason="decayed_below_threshold",
+                        evidence=[source],
+                        metadata={
+                            "projectId": self.project_id,
+                            "memoryKey": key,
+                            "value": record.get("value"),
+                            "ageDays": record.get("ageDays"),
+                            "effectiveCount": record.get("effectiveCount"),
+                            "source": "context_memory",
+                        },
+                    )
+            except Exception:  # noqa: BLE001 - 台账故障不能阻断 Run
+                logger.warning("写入统一决策台账失败 key=%s type=%s", key, record_type)
+
+    def _decision_ledger_or_none(self) -> Any | None:
+        if self._decision_ledger is not None:
+            return self._decision_ledger
+        try:
+            from ai_core.decisions import get_decision_ledger
+
+            return get_decision_ledger()
+        except Exception:  # noqa: BLE001 - 配置缺失时只跳过统一台账
+            logger.warning("统一决策台账不可用，偏好决策仅写项目台账")
+            return None
 
     def preference_context(
         self,

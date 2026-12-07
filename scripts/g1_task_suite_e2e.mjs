@@ -264,6 +264,45 @@ const TASKS = [
       'Approval(id, expenseId, reviewer, decision, comment)',
     flow: '提交报销 -> 审批通过/驳回 -> 状态筛选 -> 查看审批记录',
   },
+  // 跨领域扩展：医疗 / 教育 / 物流，覆盖非办公协作类业务语汇。
+  {
+    id: 'appointment',
+    name: '诊所预约管理',
+    goal:
+      '做一个诊所预约管理：预约列表、创建预约、按科室和状态筛选、预约详情；' +
+      '核心实体 Appointment(id, patientName, doctor, department, ' +
+      'scheduledAt, status, note)；数据持久化到 MySQL。',
+    entities:
+      'Appointment(id, patientName, doctor, department, scheduledAt, ' +
+      'status, note)',
+    flow: '创建预约 -> 按科室筛选 -> 确认/取消预约 -> 查看预约详情',
+  },
+  {
+    id: 'course',
+    name: '在线课程报名',
+    goal:
+      '做一个在线课程报名：课程列表、课程详情、学生报名、按分类筛选；' +
+      '核心实体 Course(id, title, instructor, category, capacity, enrolled)、' +
+      'Enrollment(id, courseId, studentName, status, createdAt)；' +
+      '数据持久化到 MySQL。',
+    entities:
+      'Course(id, title, instructor, category, capacity, enrolled)；' +
+      'Enrollment(id, courseId, studentName, status, createdAt)',
+    flow: '浏览课程 -> 按分类筛选 -> 学生报名 -> 查看报名状态',
+  },
+  {
+    id: 'shipment',
+    name: '物流运单跟踪',
+    goal:
+      '做一个物流运单跟踪：运单列表、创建运单、按状态筛选、运单详情与轨迹；' +
+      '核心实体 Shipment(id, trackingNo, origin, destination, status, updatedAt)、' +
+      'ShipmentEvent(id, shipmentId, location, eventType, occurredAt)；' +
+      '数据持久化到 MySQL。',
+    entities:
+      'Shipment(id, trackingNo, origin, destination, status, updatedAt)；' +
+      'ShipmentEvent(id, shipmentId, location, eventType, occurredAt)',
+    flow: '创建运单 -> 更新在途状态 -> 按状态筛选 -> 查看轨迹详情',
+  },
 ]
 
 const ONLY_TASKS = String(process.env.G1_TASKS || '')

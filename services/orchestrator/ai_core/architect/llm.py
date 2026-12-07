@@ -1589,6 +1589,13 @@ class DeepSeekArchitectLLM(ArchitectLLM):
             api_routes=[],
             frontend_routes=draft.frontend_routes,
         )
+        assumptions = list(draft.assumptions)
+        implementation_path = list(draft.implementation_path)
+        if not implementation_path:
+            # 模型偶尔漏掉 implementation_path，重试三次仍会失败。V0 的
+            # 页面结构已确定，这里直接按路由补齐实施阶段，避免整轮作废。
+            implementation_path = _v0_implementation_path(draft)
+            assumptions.append("implementation_path 由 V0 页面结构确定性补齐")
         return replace(
             draft,
             api_routes=[],
@@ -1597,6 +1604,8 @@ class DeepSeekArchitectLLM(ArchitectLLM):
             component_interactions=[],
             tech_stack={},
             visual_document=visual,
+            implementation_path=implementation_path,
+            assumptions=assumptions,
         )
 
     def revise_contract(
@@ -2128,6 +2137,42 @@ def _normalize_analysis_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
     normalized.setdefault("reasoning", "")
     return normalized
+
+
+def _v0_implementation_path(
+    draft: ContractDraft,
+) -> list[ArchitectImplementationPhase]:
+    """按 V0 前端路由确定性补齐实施阶段。
+
+    只用于模型漏字段时的兜底：每页一个阶段、两项任务，保持与契约
+    prompt 的“每项 ≤ 2 个 task”约束一致。
+    """
+    routes = [item for item in draft.frontend_routes if isinstance(item, dict)]
+    phases: list[ArchitectImplementationPhase] = []
+    for index, route in enumerate(routes[:4], start=1):
+        name = str(route.get("name") or route.get("path") or f"页面{index}").strip()
+        phases.append(
+            ArchitectImplementationPhase(
+                phase=str(index),
+                title=f"实现{name}",
+                tasks=[
+                    f"渲染{name}的布局与数据区域",
+                    "接入数据与交互，并处理空态和错误态",
+                ],
+            )
+        )
+    if phases:
+        return phases
+    return [
+        ArchitectImplementationPhase(
+            phase="1",
+            title="实现页面骨架",
+            tasks=[
+                "渲染页面布局与数据区域",
+                "接入数据与交互，并处理空态和错误态",
+            ],
+        )
+    ]
 
 
 def _parse_contract_draft(payload: dict[str, Any]) -> ContractDraft:

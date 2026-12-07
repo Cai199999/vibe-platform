@@ -287,3 +287,10 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 租户读取守卫：删除 `TenantGuardJdbcTemplate`（Spring 6 的 update 走私有 3 参 execute，旧实现漏设会话变量），改由 `TenantReadGuardDataSource` 在每次建语句前设置 `@vibe_tenant_id`，并用 `TenantSqlGuard` 拒绝无 tenant_id 谓词的租户表 SELECT。实测全新连接建项目成功、跨租户插入 45000。
 - 反馈数据集：`create_feedback_dataset` 按 caseId 复用输入并叠加 outcome/rating，保留 feedbackId/runId；API `datasets/from-feedback` + BFF Admin 代理。
 - 验证：Python flywheel 定向 34 项通过；BFF 67 项通过（`GlobalExceptionHandlerTest` 在宿主 Java 25 上为既有 Mockito 环境失败）。详见 `docs/memory/2026-12-05_flywheel_v1_7.md`。
+
+## 2026-12-07 · 飞轮 v1.8（记忆决策台账 / 跨领域任务集 / 字段级 RAG）
+- 记忆冲突决策接入统一台账：`ProjectMemory` 冲突 `SELECT` / 淘汰 `PRUNE` 以 kind `memory_preference` 写租户哈希链，metadata 带 `projectId`/`chosen`；项目级 JSONL 保留。真实探针选 `blue` 后可经 `/internal/decisions?kind=memory_preference` 回读，`verify=True`。
+- 跨领域任务集：G1 从 5 扩到 **8**（新增 `appointment` 医疗 / `course` 教育 / `shipment` 物流）；mock **8/8**；真实新增 3 任务 **3/3 PASS**、自动验收 3/3，P50/P95 **131.3s / 135.8s**，成本 **¥0.224814**（`reports/g1/runs/2026-12-07T01-21-42-145-auto/`）。
+- V0 稳健性：模型漏 `implementation_path` 时 `_ensure_v0_visual` 按前端路由确定性补齐（assumptions 留痕），修复 appointment 首轮 `VISUAL_V0_INVALID`；单任务复跑 PASS。
+- RAG 字段级召回：DDL 表名/列名作为仅索引词项 + 章节标题 2 倍权重，正文不变；**12/12、Recall@5 1.0、MRR 0.9167**（基线 0.7917，IMPROVED），报告 `services/orchestrator/data/rag/rag-recall-20261207T012149Z.json`。
+- 验证：定向 Python 28 + architect 30 项通过；`black` / `node --check` / python-ai 重建健康。v1.8 **PROMOTED**，计划 6 DONE / 7 TODO；后续 ready 以 G3/G5 为主。详见 `docs/memory/2026-12-07_flywheel_v1_8.md`。

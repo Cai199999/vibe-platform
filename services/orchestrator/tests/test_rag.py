@@ -37,6 +37,13 @@ class MarkdownRAGTest(unittest.TestCase):
         joined = "\n".join(chunk.content for chunk in chunks)
         self.assertTrue("CREATE TABLE" in joined or "索引" in joined or "DDL" in joined)
 
+    def test_field_level_query_hits_ddl_section(self) -> None:
+        chunks = self.provider.retrieve("订单表需要哪些字段", top_k=5)
+        self.assertTrue(chunks)
+        self.assertEqual(chunks[0].section, "数据库 Schema 示例 / 4. 订单")
+        # 字段名只进入索引词项，不应污染发给模型的正文。
+        self.assertNotIn("表 orders 的字段", chunks[0].content)
+
     def test_citation_shape(self) -> None:
         chunk = self.provider.retrieve("全栈脚手架 目录结构", top_k=1)[0]
         citation = chunk.to_citation()

@@ -94,7 +94,9 @@ class RagRecallTest(unittest.TestCase):
         }
         report = evaluate_rag(provider, self._query_set(), baseline=baseline)
         self.assertEqual(report["comparison"]["status"], "REGRESSED")
-        reasons = {item["id"]: item["reason"] for item in report["comparison"]["regressions"]}
+        reasons = {
+            item["id"]: item["reason"] for item in report["comparison"]["regressions"]
+        }
         self.assertEqual(reasons.get("q2"), "rank_dropped")
         self.assertEqual(reasons.get("q3"), "hit_lost")
 
@@ -152,7 +154,9 @@ class AcceptanceTest(unittest.TestCase):
                             **record,
                             "acceptance": {
                                 **record["acceptance"],
-                                "autoAccepted": all(record["acceptance"]["checks"].values()),
+                                "autoAccepted": all(
+                                    record["acceptance"]["checks"].values()
+                                ),
                             },
                         }
                         for record in records
@@ -195,8 +199,8 @@ class AcceptanceTest(unittest.TestCase):
 
 
 class MemoryDecayTest(unittest.TestCase):
-    def _memory(self, tmp: str) -> ProjectMemory:
-        return ProjectMemory(tmp, "tenant", "project")
+    def _memory(self, tmp: str, ledger=None) -> ProjectMemory:
+        return ProjectMemory(tmp, "tenant", "project", decision_ledger=ledger)
 
     def _write_ledger(self, memory: ProjectMemory, ledger: dict) -> None:
         memory._ensure_dir()
@@ -224,9 +228,7 @@ class MemoryDecayTest(unittest.TestCase):
             self.assertEqual(stable["primary_color"]["value"], "blue")
             records = memory.resolve_conflicts()
             purple = next(
-                item
-                for item in records[0]["candidates"]
-                if item["value"] == "purple"
+                item for item in records[0]["candidates"] if item["value"] == "purple"
             )
             # 200 天 ≈ 6.7 个半衰期，3 票只剩 <1 的有效票。
             self.assertLess(purple["effectiveCount"], 1.0)
@@ -250,9 +252,13 @@ class MemoryDecayTest(unittest.TestCase):
             records = memory.resolve_conflicts()
             self.assertEqual(records[0]["chosen"], "blue")
             self.assertEqual(records[0]["reason"], "highest_effective_count")
-            lines = memory.preference_decisions_path.read_text(encoding="utf-8").splitlines()
+            lines = memory.preference_decisions_path.read_text(
+                encoding="utf-8"
+            ).splitlines()
             self.assertEqual(len(lines), 1)
-            self.assertEqual(json.loads(lines[0])["type"], "preference.conflict.resolved")
+            self.assertEqual(
+                json.loads(lines[0])["type"], "preference.conflict.resolved"
+            )
 
     def test_stale_preferences_are_pruned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -275,6 +281,51 @@ class MemoryDecayTest(unittest.TestCase):
             ledger = memory.read_preferences()
             self.assertNotIn("purple", ledger["primary_color"]["values"])
             self.assertIn("blue", ledger["primary_color"]["values"])
+
+    def test_preference_decisions_enter_unified_ledger(self) -> None:
+        from ai_core.decisions import DECISION_MEMORY_PREFERENCE, DecisionLedger
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unified = DecisionLedger(Path(tmp) / "decisions")
+            memory = self._memory(tmp, ledger=unified)
+            now = datetime.now(timezone.utc).isoformat()
+            old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
+            self._write_ledger(
+                memory,
+                {
+                    "primary_color": {
+                        "values": {
+                            "purple": {"count": 2, "lastSeen": now, "label": "紫色"},
+                            "blue": {"count": 3, "lastSeen": now, "label": "蓝色"},
+                        }
+                    },
+                    "corner_style": {
+                        "values": {
+                            "sharp": {"count": 1, "lastSeen": old, "label": "直角"},
+                            "rounded": {"count": 5, "lastSeen": now, "label": "圆角"},
+                        }
+                    },
+                },
+            )
+
+            memory.resolve_conflicts()
+            memory.prune_preferences()
+
+            items = unified.list("tenant", limit=20, kind=DECISION_MEMORY_PREFERENCE)
+            conflict = next(
+                item
+                for item in items
+                if item["outcome"] == "SELECT"
+                and item["subject"] == "preference:primary_color"
+            )
+            pruned = next(item for item in items if item["outcome"] == "PRUNE")
+            self.assertEqual(conflict["subject"], "preference:primary_color")
+            self.assertEqual(conflict["metadata"]["chosen"], "blue")
+            self.assertEqual(conflict["metadata"]["projectId"], "project")
+            self.assertEqual(len(conflict["alternatives"]), 2)
+            self.assertEqual(pruned["subject"], "preference:corner_style")
+            self.assertEqual(pruned["metadata"]["value"], "sharp")
+            self.assertTrue(unified.verify("tenant")["valid"])
 
 
 if __name__ == "__main__":

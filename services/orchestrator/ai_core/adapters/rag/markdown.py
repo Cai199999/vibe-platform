@@ -25,6 +25,22 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _ASCII_WORD_RE = re.compile(r"[a-z0-9][a-z0-9_.+\-]*")
 _CJK_RE = re.compile(r"[一-鿿]+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
+_DDL_TABLE_RE = re.compile(
+    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`\"\w.]+)\s*\((.*?)\)\s*;",
+    re.IGNORECASE | re.DOTALL,
+)
+_DDL_NON_COLUMN_PREFIXES = {
+    "PRIMARY",
+    "UNIQUE",
+    "KEY",
+    "INDEX",
+    "CONSTRAINT",
+    "FOREIGN",
+    "CHECK",
+}
+# 标题 / 章节路径是整段语义的强信号（“4. 订单”），索引时重复计入，
+# 避免字段名密集的泛化章节压过真正的目标章节。
+_SECTION_INDEX_WEIGHT = 2
 
 
 @dataclass(frozen=True)
@@ -35,6 +51,9 @@ class _KnowledgeChunk:
     path: str
     content: str
     metadata: dict[str, Any]
+    # 只参与检索的词项，不进入 Prompt：DDL 章节补充表名 / 字段名，
+    # 让“订单表需要哪些字段”这类字段级问句能命中 CREATE TABLE 段落。
+    index_terms: str = ""
 
 
 def _tokenize(text: str) -> list[str]:
@@ -49,6 +68,33 @@ def _tokenize(text: str) -> list[str]:
         tokens.extend(sequence)
         tokens.extend(sequence[index : index + 2] for index in range(len(sequence) - 1))
     return tokens
+
+
+def _ddl_index_terms(text: str) -> str:
+    """从 CREATE TABLE 段落提取可检索的表名 / 字段名摘要。
+
+    SQL 段落本身只有英文列名，中文问句“订单表需要哪些字段”缺少
+    “字段”等词项，BM25 会被泛泛提到字段的其它章节压过。这里用
+    “表 <name> 字段：col1, col2…” 作为**仅索引**词项，既补充关键词
+    又不改变发给模型的正文。
+    """
+    summaries: list[str] = []
+    for match in _DDL_TABLE_RE.finditer(text):
+        table = match.group(1).strip('`"')
+        body = match.group(2)
+        columns: list[str] = []
+        for raw_line in body.splitlines():
+            line = raw_line.strip().rstrip(",").strip()
+            if not line:
+                continue
+            head = line.split()[0].strip('`"')
+            if head.upper() in _DDL_NON_COLUMN_PREFIXES:
+                continue
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", head):
+                columns.append(head)
+        if columns:
+            summaries.append(f"表 {table} 的字段：" + " ".join(columns))
+    return "\n".join(summaries)
 
 
 def _split_long_text(text: str, max_chars: int) -> list[str]:
@@ -117,6 +163,7 @@ def _parse_markdown(path: Path, root: Path, max_chars: int) -> list[_KnowledgeCh
                         "category": path.parent.name,
                         "source": str(path),
                     },
+                    index_terms=_ddl_index_terms(part),
                 )
             )
         current_lines = []
@@ -159,7 +206,14 @@ class _BM25Index:
     def __init__(self, chunks: list[_KnowledgeChunk]) -> None:
         self.chunks = chunks
         self.doc_tokens = [
-            _tokenize(chunk.content + " " + chunk.section) for chunk in chunks
+            _tokenize(
+                " ".join(
+                    [chunk.content]
+                    + [chunk.section] * _SECTION_INDEX_WEIGHT
+                    + [chunk.index_terms]
+                ).strip()
+            )
+            for chunk in chunks
         ]
         self.doc_freqs: Counter[str] = Counter()
         for tokens in self.doc_tokens:
