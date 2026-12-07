@@ -22,6 +22,7 @@ from typing import Any
 from ai_core.adapters.sandbox import get_sandbox_provider
 from ai_core.agent.events import RunEventBuffer
 from ai_core.config import Settings, get_settings
+from ai_core.decisions import record_human_decision
 from ai_core.direct_ops.changelog import get_change_log_store
 from ai_core.direct_ops.failure_router import (
     ROUTE_LLM_CODER,
@@ -352,6 +353,22 @@ class DirectOperationService:
             )
 
         action = str(option.get("action") or "").upper()
+        payload = pending.get("payload") or {}
+        record_human_decision(
+            tenant_id=payload.get("tenantId"),
+            project_id=payload.get("projectId"),
+            run_id=str(payload.get("runId") or ""),
+            subject=f"direct_decision:{decision_id}",
+            outcome=action,
+            reason=comment,
+            metadata={
+                "source": "direct_ops",
+                "optionId": option_id,
+                "scope": pending.get("scope") or "",
+                "action": action,
+                "file": (pending.get("anchor") or {}).get("file"),
+            },
+        )
         base = {
             "decisionId": decision_id,
             "optionId": option_id,

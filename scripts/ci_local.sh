@@ -6,6 +6,8 @@
 #
 # 用法：
 #   ./scripts/ci_local.sh
+#   RUN_EVAL_GATE=0 ./scripts/ci_local.sh    # 跳过 RAG/规划器/G1 回归发布门禁
+#   EVAL_GATE_PUSH=1 ./scripts/ci_local.sh   # 退化时同时推送到 regression-gate 飞轮
 #   RUN_E2E=1 ./scripts/ci_local.sh          # 旧浏览器 E2E（需服务已启动）
 #   RUN_CANVAS_E2E=1 ./scripts/ci_local.sh   # 画布评测套件（需服务 + Playwright）
 #   CANVAS_PROVIDER=auto RUN_CANVAS_E2E=1 ./scripts/ci_local.sh  # 真实 GIS 画布
@@ -48,6 +50,19 @@ cp -a "${ROOT}/apps/platform-bff/pom.xml" "${ROOT}/apps/platform-bff/src" "${BFF
   cd "${BFF_BUILD_DIR}"
   mvn -q test
 )
+
+# 发布门禁：读取 RAG / 规划器 / G1 稳定性的最新报告与基线。
+# 任一退化以退出码 2 阻塞 CI；EVAL_GATE_PUSH=1 时把退化任务推给独立租户飞轮。
+step "Eval gate: RAG / Planner / G1 stability"
+if [[ "${RUN_EVAL_GATE:-1}" == "1" ]]; then
+  GATE_ARGS=()
+  if [[ "${EVAL_GATE_PUSH:-0}" == "1" ]]; then
+    GATE_ARGS+=(--push-flywheel --tenant "${EVAL_GATE_TENANT:-regression-gate}")
+  fi
+  python3 "${ROOT}/scripts/eval_gate.py" "${GATE_ARGS[@]}"
+else
+  echo "SKIP eval gate: RUN_EVAL_GATE=0"
+fi
 
 if [[ "${RUN_E2E:-0}" == "1" ]]; then
   step "E2E: source refresh + call-site props + visual chain"

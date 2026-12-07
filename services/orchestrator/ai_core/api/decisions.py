@@ -60,9 +60,18 @@ def list_decisions(
     limit: int = Query(default=100, ge=1, le=1000),
     kind: str = Query(default=""),
     outcome: str = Query(default=""),
+    runId: str = Query(default=""),
+    projectId: str = Query(default=""),
     tenant: str = Depends(tenant_id),
 ) -> dict[str, Any]:
-    items = get_decision_ledger().list(tenant, limit=limit, kind=kind, outcome=outcome)
+    items = get_decision_ledger().list(
+        tenant,
+        limit=limit,
+        kind=kind,
+        outcome=outcome,
+        run_id=runId,
+        project_id=projectId,
+    )
     return {"tenantId": tenant, "count": len(items), "items": items}
 
 

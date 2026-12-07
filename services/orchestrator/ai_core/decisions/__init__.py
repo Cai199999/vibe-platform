@@ -13,6 +13,7 @@ from ai_core.decisions.ledger import (
     get_decision_ledger,
     reset_decision_ledger,
 )
+from ai_core.decisions.hitl import record_human_decision
 
 __all__ = [
     "DECISION_A2A_EDGE",
@@ -25,5 +26,6 @@ __all__ = [
     "DecisionLedger",
     "DecisionRecord",
     "get_decision_ledger",
+    "record_human_decision",
     "reset_decision_ledger",
 ]

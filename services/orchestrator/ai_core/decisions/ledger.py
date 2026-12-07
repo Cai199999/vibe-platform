@@ -168,12 +168,20 @@ class DecisionLedger:
         limit: int = 100,
         kind: str = "",
         outcome: str = "",
+        run_id: str = "",
+        project_id: str = "",
     ) -> list[dict[str, Any]]:
         items = [
             item
             for item in self._read(tenant_id)
             if (not kind or item.get("kind") == kind)
             and (not outcome or item.get("outcome") == outcome)
+            and (not run_id or str(item.get("runId") or "") == run_id)
+            and (
+                not project_id
+                or str((item.get("metadata") or {}).get("projectId") or "")
+                == project_id
+            )
         ]
         return list(reversed(items))[: max(1, min(1000, int(limit)))]
 

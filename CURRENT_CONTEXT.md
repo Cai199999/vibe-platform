@@ -300,3 +300,10 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 告警 Webhook：BFF 异步投递、HMAC-SHA256 签名、3 次指数退避（5xx 重试/4xx 不重试）、`/api/v1/admin/alerts/deliveries` 投递台账；真实本地 sink 验证签名精确匹配与 DELIVERED；`AlertingServiceTest` 7 项通过。
 - OTel：Collector 替身支持 traceId 确定性采样、按大小轮转、按天数/份数保留，`GET /` 输出统计；修复“超额误删最新文件”。真实演练 18 span/0.5 采样 → 保留 12、丢弃 6、轮转 3；链路 drill 10 span、ok=true。
 - 验证：定向 Python 13 项、BFF 71 项（仅既有 Java 25 Mockito 环境失败）；python-ai 重建后容器内规划器 12/12。v1.9 **PROMOTED**，计划 9 DONE / 4 TODO。详见 `docs/memory/2026-12-07_flywheel_v1_9.md`。
+
+## 2026-12-07 · 飞轮 v1.10（回归发布门禁 / HITL 统一台账）
+- `scripts/eval_gate.py` 聚合 RAG / 规划器 / G1 稳定性最新报告与基线；退化退出码 2，写 `regression_block` 决策并生成飞轮任务；`ci_local.sh` 新增默认开启的 Eval gate（`RUN_EVAL_GATE=0` 关闭，`EVAL_GATE_PUSH=1` 推送）。
+- 回归实测：真实报告 OK 退出 0；合成退化报告 blocked、生成 `plan_cde4e8ef8183` 2 任务、退出 2。
+- HITL 统一台账：`record_human_decision` 接入 Architect（澄清/契约/冲突/取消）、Agent（澄清/安全路径/审批/取消）、Fullstack 澄清、Direct Ops 共 10 个入口；`/internal/decisions` 支持 `runId`/`projectId` 过滤。
+- 真实 mock Architect 探针：澄清 ANSWER + 契约 CONFIRM 写入同一哈希链，按 Run 查 2 条、按项目 3 条、`verify=True`；相关测试 169 项通过。
+- v1.10 **PROMOTED**，旧计划 11 DONE / 2 TODO（`a2a_runtime_gate`、`collaboration_bridge_gate` 已 ready）。详见 `docs/memory/2026-12-07_flywheel_v1_10.md`。

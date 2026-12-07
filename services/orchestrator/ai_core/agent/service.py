@@ -47,6 +47,7 @@ from ai_core.agent.llm import (
     build_agent_llm,
 )
 from ai_core.agent.ui_context import extract_jsx_window
+from ai_core.decisions import record_human_decision
 from ai_core.domain.agent import (
     AnnotationEnvelope,
     Approval,
@@ -475,6 +476,18 @@ class RunExecutionService:
             payload,
             dedupe_key=f"clarification.answered:{clarification.clarification_id}",
         )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"agent_clarification:{clarification.clarification_id}",
+            outcome="ANSWER",
+            metadata={
+                "source": "agent",
+                "round": clarification.round,
+                "answerCount": len(answers),
+            },
+        )
         # 先把连接可订阅所需的非终态事件写入缓冲，再后台恢复；前端收到 202
         # 后用 afterSeq 订阅即可继续时间轴。
         thread = threading.Thread(
@@ -636,6 +649,19 @@ class RunExecutionService:
                 "answeredAt": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
             },
             dedupe_key=f"{DECISION_ANSWERED_EVENT}:{paused.decision_id}",
+        )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"direct_decision:{paused.decision_id}",
+            outcome=option.action or option.option_id,
+            metadata={
+                "source": "agent",
+                "optionId": option.option_id,
+                "action": option.action,
+                "status": paused.status,
+            },
         )
 
         if cancel_immediately:
@@ -820,6 +846,19 @@ class RunExecutionService:
             },
             dedupe_key=f"approval.answered:{paused_approval.approval_id}",
         )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"approval:{paused_approval.approval_id}",
+            outcome=decision,
+            reason=(request.comment or "").strip(),
+            metadata={
+                "source": "agent",
+                "approvalId": paused_approval.approval_id,
+                "status": paused_approval.status,
+            },
+        )
 
         if prepared is None:
             self._emit_prepare_failure(
@@ -952,6 +991,15 @@ class RunExecutionService:
                 active.touch()
                 emit_requested = True
 
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"agent_run:{run_id}",
+            outcome="CANCEL",
+            reason=request.reason,
+            metadata={"source": "agent", "status": active.status},
+        )
         if immediate_prepared is not None:
             self._complete_cancelled(
                 active,

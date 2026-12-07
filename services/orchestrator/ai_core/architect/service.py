@@ -58,6 +58,7 @@ from ai_core.domain.architect import (
 )
 from ai_core.architect.source import collect_source
 from ai_core.config import Settings, get_settings
+from ai_core.decisions import record_human_decision
 from ai_core.error_envelope import attach_error_envelope, envelope_from_code
 from ai_core.domain.scope import scoped_checkpoint_key
 from ai_core.observability.fullstack_metrics import FULLSTACK_METRICS
@@ -644,6 +645,21 @@ class ArchitectService:
                 f"architect.clarification.answered:" f"{clarification.clarification_id}"
             ),
         )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"architect_clarification:{clarification.clarification_id}",
+            outcome="ANSWER",
+            reason=comment,
+            evidence=sorted(str(item) for item in question_ids),
+            metadata={
+                "source": "architect",
+                "round": clarification.round,
+                "answerCount": len(answers),
+                "adoptSuggestions": bool(request.adopt_suggestions),
+            },
+        )
         threading.Thread(
             target=get_run_guard().wrap(self._resume_worker),
             args=(
@@ -790,6 +806,21 @@ class ArchitectService:
                 f"{contract.contract_id}:{decision}:"
                 f"{int(active.state.get('contract_revision_count') or 0)}"
             ),
+        )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"architect_contract:{contract.contract_id}",
+            outcome=decision,
+            reason=(request.comment or "").strip(),
+            evidence=[f"qualityTier={request.quality_tier or contract.quality_tier}"],
+            metadata={
+                "source": "architect",
+                "contractId": contract.contract_id,
+                "qualityTier": request.quality_tier or contract.quality_tier,
+                "agentPolicyConfigured": contract.agent_policy is not None,
+            },
         )
         if confirming_revision:
             # 追加需求进入当前 Context：把新消息写入 ui_history，并保留
@@ -952,6 +983,20 @@ class ArchitectService:
             # 与 Graph 恢复后发出的同名事件共用 dedupe key，避免重复入队。
             dedupe_key=f"architect.contract.conflict.answered:{conflict.conflict_id}",
         )
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"architect_conflict:{conflict.conflict_id}",
+            outcome=option.action or option.option_id,
+            reason=(request.comment or "").strip(),
+            metadata={
+                "source": "architect",
+                "conflictId": conflict.conflict_id,
+                "optionId": option.option_id,
+                "targetTable": option.target_table,
+            },
+        )
         threading.Thread(
             target=get_run_guard().wrap(self._resume_worker),
             args=(
@@ -1090,6 +1135,15 @@ class ArchitectService:
                 active.status = "CANCELLING"
             active.touch()
 
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"architect_run:{run_id}",
+            outcome="CANCEL",
+            reason=request.reason,
+            metadata={"source": "architect", "status": active.status},
+        )
         if emit_cancel:
             self._emit_cancelled(active, request.reason)
             return ArchitectCancelResponse(run_id=run_id, status="CANCELLED")

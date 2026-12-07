@@ -47,6 +47,7 @@ from ai_core.project_lock import ProjectBusyError, project_write_lock
 from ai_core.run_guard import get_run_guard
 from ai_core.persistence.run_store import get_run_store
 from ai_core.config import get_settings
+from ai_core.decisions import record_human_decision
 from ai_core.direct_ops.changelog import get_change_log_store
 from ai_core.domain.direct_ops import ChangeLogEntry
 from ai_core.domain.fullstack import (
@@ -904,6 +905,21 @@ class FullstackService:
             else "请据此修订契约并重新确认，不要继续重试同一份契约。"
         )
         revision_prompt = "\n".join(line for line in lines if line)
+
+        record_human_decision(
+            tenant_id=getattr(active.request, "tenant_id", None),
+            project_id=getattr(active.request, "project_id", ""),
+            run_id=run_id,
+            subject=f"fullstack_clarification:{expected or clarification_id}",
+            outcome="ANSWER",
+            reason=note,
+            metadata={
+                "source": "fullstack",
+                "failureKind": active.failure_kind,
+                "answerCount": len(answers or []),
+                "mode": active.request.options.mode,
+            },
+        )
 
         updated = {
             **clarification,
