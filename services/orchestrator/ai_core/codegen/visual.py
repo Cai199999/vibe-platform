@@ -1599,6 +1599,7 @@ export default function AiChatPanel({
   const [error, setError] = useState('')
   const [useTools, setUseTools] = useState(false)
   const [toolTrace, setToolTrace] = useState([])
+  const [lastTraceId, setLastTraceId] = useState('')
   const historyUrl = persistEndpoint || '/api/v1/ai/history'
 
   useEffect(() => {
@@ -1607,9 +1608,11 @@ export default function AiChatPanel({
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (cancelled || !data) return
+        const payload =
+          data.data && typeof data.data === 'object' ? data.data : data
         const rows = Array.isArray(data)
           ? data
-          : data.items || data.data || data.records || []
+          : payload.items || payload.records || payload.data || []
         const restored = []
         rows
           .slice()
@@ -1633,11 +1636,19 @@ export default function AiChatPanel({
   }, [historyUrl])
 
   const sendWithTools = async (next, question) => {
+    const traceId =
+      globalThis.crypto?.randomUUID?.() ||
+      `ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    setLastTraceId(traceId)
     const response = await fetch(agentEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Trace-Id': traceId,
+      },
       body: JSON.stringify({ messages: next }),
     })
+    setLastTraceId(response.headers.get('X-Trace-Id') || traceId)
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`)
     const payload = data.data || {}
@@ -1650,11 +1661,19 @@ export default function AiChatPanel({
 
   const sendWithStream = async (next, question) => {
     setMessages([...next, { role: 'assistant', content: '', pending: true }])
+    const traceId =
+      globalThis.crypto?.randomUUID?.() ||
+      `ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    setLastTraceId(traceId)
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Trace-Id': traceId,
+      },
       body: JSON.stringify({ messages: next }),
     })
+    setLastTraceId(response.headers.get('X-Trace-Id') || traceId)
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
       throw new Error(data.message || `HTTP ${response.status}`)
@@ -1828,7 +1847,15 @@ export default function AiChatPanel({
         </p>
       )}
       {error && (
-        <p style={{ color: '#b91c1c', margin: 0 }}>请求失败：{error}</p>
+        <p style={{ color: '#b91c1c', margin: 0 }}>
+          请求失败：{error}
+          {lastTraceId ? `（traceId: ${lastTraceId}）` : ''}
+        </p>
+      )}
+      {lastTraceId && !error && (
+        <p style={{ fontSize: 11, color: '#94a3b8', margin: 0 }}>
+          traceId: {lastTraceId}
+        </p>
       )}
       <form
         onSubmit={(event) => {

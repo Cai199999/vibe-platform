@@ -132,3 +132,37 @@
 - 历史摘要压缩（当前按字符预算裁剪）；
 - 真实 RAG 语料检索（当前工具只查会话表）；
 - 人工质量评分与多轮一致性金标。
+
+## 可追踪与可检测（同日追加）
+
+### 平台生成链路
+
+- OTel drill 复验：trace `8bf66e06…`，10 span，覆盖
+  `java-bff → python-ai → sandbox.docker_version`，`ok=true`。
+- 平台已有可检测资产：告警（熔断/错误率）、门禁错误台账、
+  统一决策台账、Run 事件/快照、Run/审批归档、Admin 指标。
+- 缺口：完整生成链路有 traceId，但 LangGraph 节点/模型调用主要靠
+ 事件与日志，不是每个节点独立 span。
+
+### 生成应用运行链路（新增）
+
+- AI 中间件为 `/api/v1/ai/*` 注入 `X-Trace-Id`：
+  - 接受调用方 traceId，缺省生成 `ai_<time>_<rand>`；
+  - 响应头与 `data.traceId` 同时返回；
+  - 结构化日志 `{"event":"ai.request", traceId, path, status,
+    latencyMs, promptTokens, completionTokens, toolCalls}`。
+- 新增 `GET /api/v1/ai/metrics`：requests / errors / token 总量 /
+  P50 / P95；指标查询自身不计入统计。
+- AiChatPanel 每次请求带 `X-Trace-Id`，失败时显示 traceId。
+- 真实验证：
+  - 传入 `X-Trace-Id=trc_ai_e2e_1`，响应头与 body 均回显；
+  - metrics 从 0 → 57 tokens，p95 888ms；
+  - 历史回灌修复（兼容 `{data:{items}}`），UI 历史加载通过；
+  - Agent/流式链路在日志中带 toolCalls 与 token。
+- 边界：生成应用目前是**应用内** traceId + 日志 + 指标，
+  未接入平台 Collector/告警；模型与工具调用没有独立 span。
+
+### 评测扩充
+
+- `ai_agent_eval.mjs` 增加多轮记忆用例；真实评测 **7/7 PASS**，
+  P50 **1013ms** / P95 **2101ms**，1169 tokens，2 个工具用例。

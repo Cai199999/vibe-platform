@@ -2441,6 +2441,71 @@ const persistAiTurn = async (question, answer) => {
 }
 const lastUserMessage = (messages) =>
   [...messages].reverse().find((item) => item.role === 'user')?.content || ''
+// 生成应用自身的轻量可观测：traceId + 结构化日志 + 指标端点。
+const AI_METRICS = {
+  requests: 0,
+  errors: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  latencies: [],
+}
+const aiTraceId = (request) => {
+  const incoming = String(request.headers['x-trace-id'] || '').trim()
+  if (incoming) return incoming.slice(0, 128)
+  return `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+const aiPercentile = (values, ratio) => {
+  if (values.length === 0) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const index = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil(ratio * sorted.length) - 1),
+  )
+  return sorted[index]
+}
+const aiMetricsSnapshot = () => ({
+  requests: AI_METRICS.requests,
+  errors: AI_METRICS.errors,
+  promptTokens: AI_METRICS.promptTokens,
+  completionTokens: AI_METRICS.completionTokens,
+  totalTokens: AI_METRICS.promptTokens + AI_METRICS.completionTokens,
+  p50LatencyMs: aiPercentile(AI_METRICS.latencies, 0.5),
+  p95LatencyMs: aiPercentile(AI_METRICS.latencies, 0.95),
+})
+app.use('/api/v1/ai', (request, response, next) => {
+  const traceId = aiTraceId(request)
+  request.aiTraceId = traceId
+  response.setHeader('X-Trace-Id', traceId)
+  const startedAt = Date.now()
+  response.on('finish', () => {
+    // 指标查询本身不参与统计，避免自污染。
+    if (request.path === '/api/v1/ai/metrics') return
+    const latencyMs = Date.now() - startedAt
+    const usage = request.aiUsage || {}
+    const promptTokens = Number(usage.prompt_tokens || 0)
+    const completionTokens = Number(usage.completion_tokens || 0)
+    AI_METRICS.requests += 1
+    if (response.statusCode >= 400) AI_METRICS.errors += 1
+    AI_METRICS.promptTokens += promptTokens
+    AI_METRICS.completionTokens += completionTokens
+    AI_METRICS.latencies.push(latencyMs)
+    if (AI_METRICS.latencies.length > 200) AI_METRICS.latencies.shift()
+    console.log(
+      JSON.stringify({
+        event: 'ai.request',
+        traceId,
+        method: request.method,
+        path: request.path,
+        status: response.statusCode,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        toolCalls: request.aiToolCalls || [],
+      }),
+    )
+  })
+  next()
+})
 const aiUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -2506,6 +2571,18 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
     start += 1
   }
   const contextMessages = finalMessages.slice(start - (AI_SYSTEM_PROMPT ? 1 : 0))
+  const droppedStart = AI_SYSTEM_PROMPT ? 1 : 0
+  if (start > droppedStart) {
+    const summary = finalMessages
+      .slice(droppedStart, start)
+      .map((item) => `${item.role}: ${item.content.slice(0, 120)}`)
+      .join('\n')
+      .slice(0, 1200)
+    contextMessages.splice(droppedStart, 0, {
+      role: 'system',
+      content: `以下是被压缩的更早对话摘要：\n${summary}`,
+    })
+  }
   const startedAt = Date.now()
   try {
     const completion = await createChatCompletion(client, {
@@ -2515,6 +2592,7 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
       max_tokens: AI_MAX_TOKENS,
     })
     const content = completion.choices?.[0]?.message?.content || ''
+    request.aiUsage = completion.usage || null
     await persistAiTurn(lastUserMessage(messages), content)
     response.json({
       success: true,
@@ -2522,6 +2600,7 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
         content,
         model: completion.model || AI_MODEL,
         usage: completion.usage || null,
+        traceId: request.aiTraceId,
         latencyMs: Date.now() - startedAt,
         contextMessages: contextMessages.length,
       },
@@ -2577,6 +2656,19 @@ app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
   const contextMessages = finalMessages.slice(
     start - (AI_SYSTEM_PROMPT ? 1 : 0),
   )
+  // 被裁剪的旧消息做确定性摘要，避免上下文完全丢失。
+  const droppedStart = AI_SYSTEM_PROMPT ? 1 : 0
+  if (start > droppedStart) {
+    const summary = finalMessages
+      .slice(droppedStart, start)
+      .map((item) => `${item.role}: ${item.content.slice(0, 120)}`)
+      .join('\n')
+      .slice(0, 1200)
+    contextMessages.splice(droppedStart, 0, {
+      role: 'system',
+      content: `以下是被压缩的更早对话摘要：\n${summary}`,
+    })
+  }
   response.status(200)
   response.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
   response.setHeader('Cache-Control', 'no-cache, no-transform')
@@ -2603,12 +2695,14 @@ app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
       }
       if (chunk.usage) usage = chunk.usage
     }
+    request.aiUsage = usage || null
     await persistAiTurn(lastUserMessage(messages), content)
     send({
       type: 'done',
       content,
       model: AI_MODEL,
       usage,
+      traceId: request.aiTraceId,
       latencyMs: Date.now() - startedAt,
       contextMessages: contextMessages.length,
     })
@@ -2720,6 +2814,8 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
       const message = completion.choices?.[0]?.message || {}
       if (!message.tool_calls || message.tool_calls.length === 0) {
         const content = message.content || ''
+        request.aiUsage = usage || null
+        request.aiToolCalls = toolCalls.map((item) => item.name)
         await persistAiTurn(lastUserMessage(messages), content)
         return response.json({
           success: true,
@@ -2728,6 +2824,7 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
             model: completion.model || AI_MODEL,
             usage,
             toolCalls,
+            traceId: request.aiTraceId,
             latencyMs: Date.now() - startedAt,
           },
         })
@@ -2765,6 +2862,11 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
     })
   }
 }))
+
+// GET /api/v1/ai/metrics：应用自身 AI 请求计数、错误率与延迟分位。
+app.get('/api/v1/ai/metrics', (_request, response) => {
+  response.json({ success: true, data: aiMetricsSnapshot() })
+})
 
 // GET /api/v1/ai/history：读取最近 20 轮对话（核心表 question/answer）。
 app.get('/api/v1/ai/history', asyncHandler(async (_request, response) => {
@@ -2867,6 +2969,7 @@ def build_ai_support(
             ("POST", AI_CHAT_STREAM_PATH, "ai.chat.stream"),
             ("POST", AI_AGENT_PATH, "ai.agent"),
             ("GET", "/api/v1/ai/history", "ai.history"),
+            ("GET", "/api/v1/ai/metrics", "ai.metrics"),
             ("POST", AI_ANALYZE_PATH, "ai.analyze"),
         ],
     }

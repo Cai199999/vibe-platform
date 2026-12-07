@@ -65,6 +65,11 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("toolCalls", _AI_BACKEND_ROUTES)
         self.assertIn("persistAiTurn", _AI_BACKEND_MIDDLEWARE)
         self.assertIn("/api/v1/ai/history", _AI_BACKEND_ROUTES)
+        self.assertIn("/api/v1/ai/metrics", _AI_BACKEND_ROUTES)
+        self.assertIn("X-Trace-Id", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("event: 'ai.request'", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("AI_METRICS", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("被压缩的更早对话摘要", _AI_BACKEND_ROUTES)
 
     def test_validation_error_returns_422_envelope(self) -> None:
         self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)

@@ -1976,6 +1976,18 @@ test('collection pagination', async () => {
   assert.equal(Array.isArray(data.items), true)
 })
 
+test('AI metrics endpoint returns counters', async () => {
+  const route = (ROUTES.routes || []).find(
+    (item) => item.method === 'GET' && item.path === '/api/v1/ai/metrics',
+  )
+  if (!route) return
+  const response = await fetch(BASE + route.path)
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal(typeof data.data?.requests, 'number')
+  assert.equal(typeof data.data?.p50LatencyMs, 'number')
+})
+
 test('AI history endpoint returns items', async () => {
   const route = (ROUTES.routes || []).find(
     (item) => item.method === 'GET' && item.path === '/api/v1/ai/history',

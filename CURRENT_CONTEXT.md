@@ -351,3 +351,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 新增 `/api/v1/ai/chat/stream` SSE（首 token 810ms、done 带 usage/latency）、`/api/v1/ai/agent` 工具循环（search_conversations/get_current_time，返回 toolCalls）；AiChatPanel 默认流式，可勾选“使用工具”。
 - 对话自动落库（核心表 question/answer）+ `GET /api/v1/ai/history` + 面板历史回灌；真实 Agent 能检索到上一轮退货问题。
 - `scripts/ai_agent_eval.mjs`：6 条金标用例真实 **6/6 PASS**，P50 913ms / P95 1835ms / 1519 tokens；生成测试含 AI 503/history，BuildVerifier 1691ms 通过；全量 Python 1122。
+
+## 2026-12-07 · 全链路可观测 + 多轮评测
+- 生成应用 AI 路由新增 `X-Trace-Id`（响应头/body 回显）、结构化 `ai.request` 日志（latency/token/toolCalls）与 `GET /api/v1/ai/metrics`；面板每次请求带 traceId，失败显示。
+- 真实：trace `trc_ai_e2e_1` 回显；metrics 0→57 tokens、p95 888ms；历史回灌修复；`ai_agent_eval` 增多轮记忆，**7/7 PASS**，P50 1013ms / P95 2101ms / 1169 tokens。
+- 平台链路 OTel drill 10 span（BFF→Python→sandbox）通过；边界：生成应用是应用内 trace/日志/指标，未接平台 Collector/告警，模型/工具无独立 span。

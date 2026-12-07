@@ -49,6 +49,16 @@ const CASES = [
     maxChars: 120,
   },
   {
+    id: 'multi_turn_memory',
+    endpoint: '/api/v1/ai/chat',
+    messages: [
+      { role: 'user', content: '我的订单号是 A123，请记住。' },
+      { role: 'assistant', content: '好的，已记录订单号 A123。' },
+      { role: 'user', content: '我的订单号是什么？' },
+    ],
+    mustMatchAny: ['A123'],
+  },
+  {
     id: 'agent_tool',
     endpoint: '/api/v1/ai/agent',
     prompt: '请查询历史会话中与“退货”有关的记录，并告诉我最近一条。',
@@ -78,7 +88,8 @@ const runCase = async (item) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      messages: [{ role: 'user', content: item.prompt }],
+      messages:
+        item.messages || [{ role: 'user', content: item.prompt }],
     }),
   })
   const latencyMs = Date.now() - startedAt
