@@ -17,7 +17,10 @@ public record AlertingProperties(
         Long cooldownMs,
         Long checkIntervalMs,
         String logPath,
-        Integer webhookTimeoutMs
+        Integer webhookTimeoutMs,
+        String webhookSecret,
+        Integer webhookMaxAttempts,
+        Long webhookBackoffMs
 ) {
 
     public AlertingProperties {
@@ -26,6 +29,15 @@ public record AlertingProperties(
         }
         if (webhookUrl == null) {
             webhookUrl = "";
+        }
+        if (webhookSecret == null) {
+            webhookSecret = "";
+        }
+        if (webhookMaxAttempts == null || webhookMaxAttempts < 1) {
+            webhookMaxAttempts = 3;
+        }
+        if (webhookBackoffMs == null || webhookBackoffMs < 0) {
+            webhookBackoffMs = 200L;
         }
         if (errorRateThreshold == null
                 || errorRateThreshold <= 0

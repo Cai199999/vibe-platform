@@ -273,6 +273,22 @@ TEMPLATES: dict[str, list[dict[str, Any]]] = {
 }
 
 _DEFAULT_KIND = "code_feature"
+# 关键词命中数相同时，优先更具体的任务类型：例如“迁移新增字段”同时
+# 命中 migration 与 code_feature，应判为迁移而不是普通功能开发。
+_KIND_SPECIFICITY = {
+    kind: index
+    for index, kind in enumerate(
+        (
+            "migration",
+            "bugfix",
+            "evaluation",
+            "refactor",
+            "ops",
+            "analysis",
+            "code_feature",
+        )
+    )
+}
 
 
 class PlanningError(Exception):
@@ -292,7 +308,12 @@ def infer_task_kind(text: str) -> str:
     best_hits = 0
     for kind, keywords in KIND_ALIASES.items():
         hits = sum(1 for keyword in keywords if keyword in lowered)
-        if hits > best_hits:
+        if hits > best_hits or (
+            hits > 0
+            and hits == best_hits
+            and _KIND_SPECIFICITY[kind]
+            < _KIND_SPECIFICITY.get(best_kind, len(_KIND_SPECIFICITY))
+        ):
             best_kind = kind
             best_hits = hits
     return best_kind
@@ -372,7 +393,10 @@ def build_generic_plan(request: dict[str, Any]) -> dict[str, Any]:
             "所有步骤验收项均通过",
             "回滚点可在失败时独立执行",
         ]
-        + [f"步骤 {step['stepId']} 可回滚到 {step['rollback']['point']}" for step in steps],
+        + [
+            f"步骤 {step['stepId']} 可回滚到 {step['rollback']['point']}"
+            for step in steps
+        ],
         "rollbackPoints": [
             {
                 "stepId": step["stepId"],
@@ -418,7 +442,10 @@ def validate_generic_plan(plan: dict[str, Any]) -> list[str]:
         if not _normalize_list(step.get("acceptance")):
             issues.append(f"{step_id or index} 缺少验收标准")
         rollback = step.get("rollback")
-        if not isinstance(rollback, dict) or not str(rollback.get("point") or "").strip():
+        if (
+            not isinstance(rollback, dict)
+            or not str(rollback.get("point") or "").strip()
+        ):
             issues.append(f"{step_id or index} 缺少回滚点")
         elif not str(rollback.get("action") or "").strip():
             issues.append(f"{step_id or index} 缺少回滚动作")

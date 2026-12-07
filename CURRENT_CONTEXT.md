@@ -294,3 +294,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - V0 稳健性：模型漏 `implementation_path` 时 `_ensure_v0_visual` 按前端路由确定性补齐（assumptions 留痕），修复 appointment 首轮 `VISUAL_V0_INVALID`；单任务复跑 PASS。
 - RAG 字段级召回：DDL 表名/列名作为仅索引词项 + 章节标题 2 倍权重，正文不变；**12/12、Recall@5 1.0、MRR 0.9167**（基线 0.7917，IMPROVED），报告 `services/orchestrator/data/rag/rag-recall-20261207T012149Z.json`。
 - 验证：定向 Python 28 + architect 30 项通过；`black` / `node --check` / python-ai 重建健康。v1.8 **PROMOTED**，计划 6 DONE / 7 TODO；后续 ready 以 G3/G5 为主。详见 `docs/memory/2026-12-07_flywheel_v1_8.md`。
+
+## 2026-12-07 · 飞轮 v1.9（规划器评测 / 告警 Webhook / OTel 保留）
+- 通用规划器真实评测：`config/planner_eval/tasks.json` 12 个跨类型任务 + `ai_core/planning/evaluation.py` + `scripts/generic_planner_eval.py`；修复关键词平票（migration 等具体类型优先），**12/12**、分类/校验/关键步骤均 1.0；基线 `reports/planner/baseline.json`。
+- 告警 Webhook：BFF 异步投递、HMAC-SHA256 签名、3 次指数退避（5xx 重试/4xx 不重试）、`/api/v1/admin/alerts/deliveries` 投递台账；真实本地 sink 验证签名精确匹配与 DELIVERED；`AlertingServiceTest` 7 项通过。
+- OTel：Collector 替身支持 traceId 确定性采样、按大小轮转、按天数/份数保留，`GET /` 输出统计；修复“超额误删最新文件”。真实演练 18 span/0.5 采样 → 保留 12、丢弃 6、轮转 3；链路 drill 10 span、ok=true。
+- 验证：定向 Python 13 项、BFF 71 项（仅既有 Java 25 Mockito 环境失败）；python-ai 重建后容器内规划器 12/12。v1.9 **PROMOTED**，计划 9 DONE / 4 TODO。详见 `docs/memory/2026-12-07_flywheel_v1_9.md`。

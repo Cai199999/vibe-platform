@@ -4,26 +4,37 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.Overview;
 import com.vibeplatform.bff.admin.AdminMetricsService;
 import com.vibeplatform.bff.common.TraceContext;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -60,13 +71,31 @@ public class AlertingService {
     ) {
     }
 
+    /** Webhook 投递结果；异步发送，管理端可查最近投递。 */
+    public record DeliveryStatus(
+            String alertId,
+            String code,
+            String traceId,
+            String status,
+            int attempts,
+            Integer statusCode,
+            String error,
+            Instant at
+    ) {
+    }
+
+    private static final int MAX_DELIVERIES = 200;
+    private static final String SIGNATURE_HEADER = "X-Vibe-Signature";
+
     private final AlertingProperties properties;
     private final AdminMetricsService metricsService;
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final Deque<Alert> recent = new ArrayDeque<>();
     private final Map<String, Long> lastSentAt = new LinkedHashMap<>();
+    private final Map<String, DeliveryStatus> deliveries = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final RestClient webhookClient;
+    private final ExecutorService webhookExecutor;
 
     public AlertingService(
             AlertingProperties properties,
@@ -75,6 +104,20 @@ public class AlertingService {
         this.properties = properties;
         this.metricsService = metricsService;
         this.webhookClient = createWebhookClient(properties);
+        this.webhookExecutor = webhookClient == null
+                ? null
+                : Executors.newSingleThreadExecutor(runnable -> {
+                    Thread thread = new Thread(runnable, "vibe-alert-webhook");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        if (webhookExecutor != null) {
+            webhookExecutor.shutdownNow();
+        }
     }
 
     // ------------------------------------------------------------
@@ -228,12 +271,30 @@ public class AlertingService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("enabled", properties.enabled());
         data.put("webhookConfigured", !properties.webhookUrl().isBlank());
+        data.put("webhookSecretConfigured", !properties.webhookSecret().isBlank());
+        data.put("webhookMaxAttempts", properties.webhookMaxAttempts());
+        data.put("webhookBackoffMs", properties.webhookBackoffMs());
         data.put("errorRateThreshold", properties.errorRateThreshold());
         data.put("minSamples", properties.minSamples());
         data.put("cooldownMs", properties.cooldownMs());
         data.put("checkIntervalMs", properties.checkIntervalMs());
         data.put("logPath", properties.logPath());
         return data;
+    }
+
+    /** 最近的 Webhook 投递结果（新 → 旧）。 */
+    public synchronized List<DeliveryStatus> deliveries(int limit) {
+        int size = Math.max(1, Math.min(MAX_DELIVERIES, limit));
+        List<DeliveryStatus> items = new ArrayList<>(Math.min(size, deliveries.size()));
+        List<DeliveryStatus> newestFirst = new ArrayList<>(deliveries.values());
+        java.util.Collections.reverse(newestFirst);
+        for (DeliveryStatus status : newestFirst) {
+            if (items.size() >= size) {
+                break;
+            }
+            items.add(status);
+        }
+        return items;
     }
 
     private void writeLog(Alert alert) {
@@ -260,21 +321,156 @@ public class AlertingService {
         }
     }
 
+    /**
+     * 异步入队投递：告警主流程不等待外部通道，避免熔断回调被网络阻塞。
+     * 投递结果单独记录，失败可经 {@code /deliveries} 查询。
+     */
     private void sendWebhook(Alert alert) {
         String url = properties.webhookUrl();
-        if (url == null || url.isBlank() || webhookClient == null) {
+        if (url == null
+                || url.isBlank()
+                || webhookClient == null
+                || webhookExecutor == null) {
             return;
         }
+        updateDelivery(new DeliveryStatus(
+                alert.id(),
+                alert.code(),
+                alert.traceId(),
+                "PENDING",
+                0,
+                null,
+                "",
+                Instant.now()
+        ));
+        webhookExecutor.submit(() -> deliver(alert, url));
+    }
+
+    private void deliver(Alert alert, String url) {
+        String json;
         try {
-            webhookClient.post()
-                    .uri(url)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(alert)
-                    .retrieve()
-                    .toBodilessEntity();
-        } catch (RuntimeException ex) {
-            log.warn("failed to deliver alert webhook: {}", ex.getMessage());
+            json = mapper.writeValueAsString(alert);
+        } catch (IOException ex) {
+            updateDelivery(new DeliveryStatus(
+                    alert.id(), alert.code(), alert.traceId(), "FAILED", 0, null,
+                    "serialize: " + ex.getMessage(), Instant.now()
+            ));
+            return;
         }
+        String signature = sign(json);
+        int maxAttempts = Math.max(1, properties.webhookMaxAttempts());
+        long backoffMs = Math.max(0L, properties.webhookBackoffMs());
+        String lastError = "";
+        Integer lastStatus = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt += 1) {
+            int deliveryAttempt = attempt;
+            try {
+                ResponseEntity<Void> response = webhookClient.post()
+                        .uri(url)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .headers(headers -> {
+                            headers.set("X-Vibe-Alert-Id", alert.id());
+                            headers.set("X-Vibe-Alert-Code", alert.code());
+                            headers.set("X-Vibe-Trace-Id", alert.traceId());
+                            headers.set(
+                                    "X-Vibe-Delivery-Attempt",
+                                    Integer.toString(deliveryAttempt)
+                            );
+                            if (signature != null) {
+                                headers.set(SIGNATURE_HEADER, signature);
+                            }
+                        })
+                        .body(json)
+                        .retrieve()
+                        .toBodilessEntity();
+                int statusCode = response.getStatusCode().value();
+                updateDelivery(new DeliveryStatus(
+                        alert.id(), alert.code(), alert.traceId(), "DELIVERED",
+                        attempt, statusCode, "", Instant.now()
+                ));
+                return;
+            } catch (HttpClientErrorException ex) {
+                // 4xx 是契约 / 鉴权问题，重试没有意义。
+                updateDelivery(new DeliveryStatus(
+                        alert.id(), alert.code(), alert.traceId(), "FAILED",
+                        attempt, ex.getStatusCode().value(), truncate(ex.getMessage()),
+                        Instant.now()
+                ));
+                return;
+            } catch (HttpServerErrorException ex) {
+                lastError = ex.getMessage();
+                lastStatus = ex.getStatusCode().value();
+                log.warn(
+                        "alert webhook attempt {}/{} got {}, retrying",
+                        attempt, maxAttempts, lastStatus
+                );
+                if (attempt >= maxAttempts) {
+                    break;
+                }
+                try {
+                    Thread.sleep(backoffMs * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            } catch (RuntimeException ex) {
+                lastError = ex.getMessage();
+                lastStatus = null;
+                log.warn(
+                        "alert webhook attempt {}/{} failed: {}",
+                        attempt, maxAttempts, truncate(lastError)
+                );
+                if (attempt >= maxAttempts) {
+                    break;
+                }
+                try {
+                    Thread.sleep(backoffMs * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        updateDelivery(new DeliveryStatus(
+                alert.id(), alert.code(), alert.traceId(), "FAILED",
+                maxAttempts, lastStatus, truncate(lastError), Instant.now()
+        ));
+    }
+
+    private synchronized void updateDelivery(DeliveryStatus status) {
+        deliveries.remove(status.alertId());
+        deliveries.put(status.alertId(), status);
+        while (deliveries.size() > MAX_DELIVERIES) {
+            var iterator = deliveries.keySet().iterator();
+            if (!iterator.hasNext()) {
+                break;
+            }
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private String sign(String json) {
+        String secret = properties.webhookSecret();
+        if (secret == null || secret.isBlank()) {
+            return null;
+        }
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(json.getBytes(StandardCharsets.UTF_8));
+            return "sha256=" + HexFormat.of().formatHex(digest);
+        } catch (GeneralSecurityException ex) {
+            log.warn("failed to sign alert webhook: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private static String truncate(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= 300 ? value : value.substring(0, 300);
     }
 
     private static RestClient createWebhookClient(AlertingProperties properties) {

@@ -20,6 +20,10 @@ vibe:
   alerting:
     enabled: ${VIBE_ALERTING_ENABLED:true}
     webhook-url: ${VIBE_ALERT_WEBHOOK_URL:}
+    # HMAC-SHA256 签名（X-Vibe-Signature）；留空时不签名。
+    webhook-secret: ${VIBE_ALERT_WEBHOOK_SECRET:}
+    webhook-max-attempts: ${VIBE_ALERT_WEBHOOK_MAX_ATTEMPTS:3}
+    webhook-backoff-ms: ${VIBE_ALERT_WEBHOOK_BACKOFF_MS:200}
     error-rate-threshold: ${VIBE_ALERT_ERROR_RATE_THRESHOLD:0.5}
     min-samples: ${VIBE_ALERT_MIN_SAMPLES:5}
     cooldown-ms: ${VIBE_ALERT_COOLDOWN_MS:600000}

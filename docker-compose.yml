@@ -230,6 +230,12 @@ services:
       - /app/scripts/otel_span_receiver.py
       - --port=4318
       - --output=/app/data/otel/spans.jsonl
+      # 按 traceId 采样与保留策略；生产可替换为真实 Collector 的
+      # tail_sampling + file_storage 配置。
+      - --sampling-ratio=${OTEL_RECEIVER_SAMPLING_RATIO:-1.0}
+      - --max-bytes=${OTEL_RECEIVER_MAX_BYTES:-67108864}
+      - --retention-days=${OTEL_RECEIVER_RETENTION_DAYS:-7}
+      - --max-files=${OTEL_RECEIVER_MAX_FILES:-10}
     volumes:
       - ./scripts:/app/scripts:ro
       - vibe-otel-spans:/app/data/otel
@@ -296,6 +302,9 @@ services:
       # 告警通道：熔断 / 错误率超阈值时写台账、日志与可选 Webhook。
       VIBE_ALERTING_ENABLED: ${VIBE_ALERTING_ENABLED:-true}
       VIBE_ALERT_WEBHOOK_URL: ${VIBE_ALERT_WEBHOOK_URL:-}
+      VIBE_ALERT_WEBHOOK_SECRET: ${VIBE_ALERT_WEBHOOK_SECRET:-}
+      VIBE_ALERT_WEBHOOK_MAX_ATTEMPTS: ${VIBE_ALERT_WEBHOOK_MAX_ATTEMPTS:-3}
+      VIBE_ALERT_WEBHOOK_BACKOFF_MS: ${VIBE_ALERT_WEBHOOK_BACKOFF_MS:-200}
       VIBE_ALERT_ERROR_RATE_THRESHOLD: ${VIBE_ALERT_ERROR_RATE_THRESHOLD:-0.5}
       VIBE_ALERT_MIN_SAMPLES: ${VIBE_ALERT_MIN_SAMPLES:-5}
       VIBE_ALERT_COOLDOWN_MS: ${VIBE_ALERT_COOLDOWN_MS:-600000}
@@ -308,6 +317,7 @@ services:
       VIBE_RETENTION_CRON: ${VIBE_RETENTION_CRON:-0 30 3 * * *}
       # 链路追踪：BFF 入站 + 出站 span，traceparent 透传给 AI Core。
       VIBE_OTEL_ENABLED: ${VIBE_OTEL_ENABLED:-true}
+      VIBE_OTEL_SAMPLING_PROBABILITY: ${VIBE_OTEL_SAMPLING_PROBABILITY:-1.0}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
       # Run 是同步长请求：模型 + 沙盒构建 + 最多 3 次修复。
       AI_CORE_RUN_CONNECT_TIMEOUT_MS: 2000

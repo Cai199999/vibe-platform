@@ -1,0 +1,151 @@
+{
+  "version": "generic-planner-eval-v1",
+  "description": "真实工程任务评测集：只给标题 / 目标 / 约束，验证任务分类、依赖、验收与回滚点。",
+  "tasks": [
+    {
+      "id": "plan_001",
+      "title": "修复库存扣减并发导致的 500",
+      "objective": "复现并发下单时报错，修复后补回归用例并验证不再超卖",
+      "expectedKind": "bugfix",
+      "requiredStepKeys": [
+        "reproduce",
+        "locate",
+        "fix",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_002",
+      "title": "给订单列表接口增加分页与状态筛选",
+      "objective": "新增 limit/offset 与 status 过滤，补接口契约与前端联调",
+      "expectedKind": "code_feature",
+      "requiredStepKeys": [
+        "inspect",
+        "implement",
+        "verify",
+        "release"
+      ]
+    },
+    {
+      "id": "plan_003",
+      "title": "给 users 表增加 phone 字段并写迁移",
+      "objective": "通过 Flyway 迁移新增字段，准备备份与回滚脚本，不停机发布",
+      "expectedKind": "migration",
+      "requiredStepKeys": [
+        "inventory",
+        "backup",
+        "dry_run",
+        "apply",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_004",
+      "title": "评测新增 RAG 字段级召回的 Recall@5 与 MRR",
+      "objective": "在固定 query 集上输出指标并与上一版基线比较，退化则阻塞发布",
+      "expectedKind": "evaluation",
+      "requiredStepKeys": [
+        "metrics",
+        "dataset",
+        "run",
+        "compare"
+      ]
+    },
+    {
+      "id": "plan_005",
+      "title": "把租户判断重构为统一 JDBC 网关",
+      "objective": "清理重复的 tenant 判断代码，保持读写守卫行为不变",
+      "expectedKind": "refactor",
+      "requiredStepKeys": [
+        "scope",
+        "characterize",
+        "refactor",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_006",
+      "title": "上线告警 Webhook 并配置值班通道",
+      "objective": "把熔断与错误率告警推送到值班群，验证签名、重试与回滚",
+      "expectedKind": "ops",
+      "requiredStepKeys": [
+        "assess",
+        "prepare",
+        "execute",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_007",
+      "title": "调研下一代向量库选型",
+      "objective": "对比 Chroma / pgvector / Milvus 的召回、成本与运维复杂度",
+      "expectedKind": "analysis",
+      "requiredStepKeys": [
+        "question",
+        "collect",
+        "recommend"
+      ]
+    },
+    {
+      "id": "plan_008",
+      "title": "修复登录后跳转丢失 token 的缺陷",
+      "objective": "定位前端路由与存储时序，补回归测试，验证刷新后仍已登录",
+      "expectedKind": "bugfix",
+      "requiredStepKeys": [
+        "reproduce",
+        "locate",
+        "fix",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_009",
+      "title": "新增生成应用的审计导出接口",
+      "objective": "提供按租户导出 CSV 的接口，补权限校验与操作审计",
+      "expectedKind": "code_feature",
+      "requiredStepKeys": [
+        "inspect",
+        "implement",
+        "verify",
+        "release"
+      ]
+    },
+    {
+      "id": "plan_010",
+      "title": "把本地 SQLite 测试库迁移到 MySQL",
+      "objective": "保留旧数据导入脚本与回滚路径，迁移后在空库演练一次",
+      "expectedKind": "migration",
+      "requiredStepKeys": [
+        "inventory",
+        "backup",
+        "dry_run",
+        "apply",
+        "verify"
+      ]
+    },
+    {
+      "id": "plan_011",
+      "title": "回归对比加入 CI 发布门禁",
+      "objective": "P95 或成本退化超过阈值时阻塞发布，并输出对比报告",
+      "expectedKind": "evaluation",
+      "requiredStepKeys": [
+        "metrics",
+        "dataset",
+        "run",
+        "compare"
+      ]
+    },
+    {
+      "id": "plan_012",
+      "title": "清理过期的沙盒容器与临时文件",
+      "objective": "回收空闲超过 30 分钟的沙盒，清理构建缓存并保留审计记录",
+      "expectedKind": "refactor",
+      "requiredStepKeys": [
+        "scope",
+        "characterize",
+        "refactor",
+        "verify"
+      ]
+    }
+  ]
+}

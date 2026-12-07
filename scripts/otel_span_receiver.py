@@ -16,6 +16,7 @@ import argparse
 import gzip
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,162 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 
-_LOCK = threading.Lock()
-_COUNT = {"requests": 0, "spans": 0}
+DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+DEFAULT_RETENTION_DAYS = 7
+DEFAULT_MAX_FILES = 10
+DEFAULT_SAMPLING_RATIO = 1.0
+
+
+def should_keep_trace(trace_id: str, ratio: float) -> bool:
+    """按 traceId 做确定性采样：同一 trace 的所有 span 要么全留要么全丢。
+
+    采样在 Collector 侧执行，便于在不重启业务进程的情况下调整比例；
+    确定性哈希还保证分批导出的同一 trace 不会被拆成半条链路。
+    """
+    if ratio >= 1.0:
+        return True
+    if ratio <= 0.0:
+        return False
+    raw = str(trace_id or "").strip()
+    try:
+        value = int(raw[-8:], 16) & 0xFFFFFFFF
+    except ValueError:
+        value = 0
+        for chunk in raw.encode("utf-8"):
+            value = (value * 31 + chunk) & 0xFFFFFFFF
+    return (value / 0xFFFFFFFF) < ratio
+
+
+class SpanStore:
+    """JSONL span 存储：按 trace 采样、按大小轮转、按天数 / 份数保留。"""
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        retention_days: float = DEFAULT_RETENTION_DAYS,
+        max_files: int = DEFAULT_MAX_FILES,
+        sampling_ratio: float = DEFAULT_SAMPLING_RATIO,
+    ) -> None:
+        self.path = Path(path)
+        self.max_bytes = max(0, int(max_bytes))
+        self.retention_days = max(0.0, float(retention_days))
+        self.max_files = max(0, int(max_files))
+        self.sampling_ratio = max(0.0, min(1.0, float(sampling_ratio)))
+        self.stats: dict[str, Any] = {
+            "requests": 0,
+            "spans": 0,
+            "droppedSpans": 0,
+            "droppedTraces": 0,
+            "rotations": 0,
+            "prunedFiles": 0,
+        }
+        self._lock = threading.Lock()
+        self.prune()
+
+    # ------------------------------------------------------------
+    # 保留策略
+    # ------------------------------------------------------------
+    def rotated_files(self) -> list[Path]:
+        prefix = self.path.name + "."
+        files: list[tuple[int, Path]] = []
+        for item in self.path.parent.glob(prefix + "*"):
+            suffix = item.name[len(prefix) :]
+            if suffix.isdigit():
+                files.append((int(suffix), item))
+        return [item for _, item in sorted(files)]
+
+    def prune(self, *, now: float | None = None) -> int:
+        """删除过期与超额轮转文件；返回删除数量。"""
+        removed = 0
+        current = time.time() if now is None else now
+        files = self.rotated_files()
+        if self.retention_days > 0:
+            cutoff = current - self.retention_days * 86400
+            for item in list(files):
+                try:
+                    expired = item.stat().st_mtime < cutoff
+                except OSError:
+                    expired = False
+                if expired:
+                    try:
+                        item.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+                    files.remove(item)
+        # max_files 包含当前活动文件；轮转文件最多 max_files - 1 份。
+        # 后缀越小越新，超额时删除后缀最大（最老）的文件。
+        if self.max_files > 0:
+            keep = max(0, self.max_files - 1)
+            for item in files[keep:]:
+                try:
+                    item.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+        if removed:
+            self.stats["prunedFiles"] = int(self.stats.get("prunedFiles", 0)) + removed
+        return removed
+
+    def _rotate(self) -> None:
+        if self.max_files == 0:
+            return
+        # 丢弃最老的一份，其余后缀整体后移。
+        oldest = self.path.with_name(f"{self.path.name}.{self.max_files}")
+        try:
+            oldest.unlink()
+        except OSError:
+            pass
+        for index in range(self.max_files - 1, 0, -1):
+            source = self.path.with_name(f"{self.path.name}.{index}")
+            if source.exists():
+                source.replace(self.path.with_name(f"{self.path.name}.{index + 1}"))
+        if self.path.exists():
+            self.path.replace(self.path.with_name(f"{self.path.name}.1"))
+        # 保留一个空的当前文件：轮转瞬间读取方仍能拿到有效路径。
+        self.path.touch(exist_ok=True)
+        self.stats["rotations"] = int(self.stats.get("rotations", 0)) + 1
+        self.prune()
+
+    # ------------------------------------------------------------
+    # 写入
+    # ------------------------------------------------------------
+    def write(self, records: list[dict[str, Any]]) -> tuple[int, int]:
+        """写入一批 span；返回 (写入数, 采样丢弃数)。"""
+        kept: list[dict[str, Any]] = []
+        dropped_traces: set[str] = set()
+        for record in records:
+            trace_id = str(record.get("traceId") or "")
+            if should_keep_trace(trace_id, self.sampling_ratio):
+                kept.append(record)
+            else:
+                dropped_traces.add(trace_id)
+        dropped = len(records) - len(kept)
+        with self._lock:
+            self.stats["requests"] = int(self.stats.get("requests", 0)) + 1
+            self.stats["spans"] = int(self.stats.get("spans", 0)) + len(kept)
+            self.stats["droppedSpans"] = (
+                int(self.stats.get("droppedSpans", 0)) + dropped
+            )
+            self.stats["droppedTraces"] = int(self.stats.get("droppedTraces", 0)) + len(
+                dropped_traces
+            )
+            if not kept:
+                return 0, dropped
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as handle:
+                for record in kept:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            if self.max_bytes > 0:
+                try:
+                    size = self.path.stat().st_size
+                except OSError:
+                    size = 0
+                if size >= self.max_bytes:
+                    self._rotate()
+        return len(kept), dropped
 
 
 def _any_value(value: Any) -> Any:
@@ -89,7 +244,7 @@ def _decode(payload: bytes) -> list[dict[str, Any]]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    output: Path
+    store: SpanStore
 
     def do_POST(self) -> None:  # noqa: N802 - http.server 约定
         if not self.path.startswith("/v1/traces"):
@@ -106,16 +261,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(str(exc).encode("utf-8"))
             return
-        with _LOCK:
-            self.output.parent.mkdir(parents=True, exist_ok=True)
-            with self.output.open("a", encoding="utf-8") as handle:
-                for record in records:
-                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            _COUNT["requests"] += 1
-            _COUNT["spans"] += len(records)
+        kept, dropped = self.store.write(records)
         print(
-            f"[otel-receiver] received {len(records)} spans "
-            f"total={_COUNT['spans']} -> {self.output}",
+            f"[otel-receiver] received {len(records)} spans kept={kept} "
+            f"dropped={dropped} total={self.store.stats['spans']} "
+            f"-> {self.store.path}",
             flush=True,
         )
         self.send_response(200)
@@ -124,7 +274,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
-        body = json.dumps(_COUNT).encode("utf-8")
+        body = json.dumps(
+            {
+                **self.store.stats,
+                "retentionDays": self.store.retention_days,
+                "maxBytes": self.store.max_bytes,
+                "maxFiles": self.store.max_files,
+                "samplingRatio": self.store.sampling_ratio,
+                "rotatedFiles": [item.name for item in self.store.rotated_files()],
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -140,12 +300,42 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=4318)
     parser.add_argument("--output", default="data/otel/spans.jsonl")
+    parser.add_argument(
+        "--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="0 关闭按大小轮转"
+    )
+    parser.add_argument(
+        "--retention-days",
+        type=float,
+        default=DEFAULT_RETENTION_DAYS,
+        help="轮转文件保留天数；0 关闭按时间清理",
+    )
+    parser.add_argument(
+        "--max-files",
+        type=int,
+        default=DEFAULT_MAX_FILES,
+        help="保留的 span 文件总数（含当前文件）；0 关闭",
+    )
+    parser.add_argument(
+        "--sampling-ratio",
+        type=float,
+        default=DEFAULT_SAMPLING_RATIO,
+        help="按 traceId 确定性采样比例 [0,1]",
+    )
     args = parser.parse_args()
 
-    Handler.output = Path(args.output)
+    Handler.store = SpanStore(
+        args.output,
+        max_bytes=args.max_bytes,
+        retention_days=args.retention_days,
+        max_files=args.max_files,
+        sampling_ratio=args.sampling_ratio,
+    )
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(
-        f"[otel-receiver] listening on {args.host}:{args.port} -> {Handler.output}",
+        f"[otel-receiver] listening on {args.host}:{args.port} -> {Handler.store.path} "
+        f"(maxBytes={Handler.store.max_bytes} retentionDays="
+        f"{Handler.store.retention_days} maxFiles={Handler.store.max_files} "
+        f"sampling={Handler.store.sampling_ratio})",
         flush=True,
     )
     server.serve_forever()

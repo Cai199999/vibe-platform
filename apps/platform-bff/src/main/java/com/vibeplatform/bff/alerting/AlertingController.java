@@ -51,6 +51,18 @@ public class AlertingController {
         return data;
     }
 
+    /** Webhook 投递结果：PENDING / DELIVERED / FAILED，含尝试次数与错误。 */
+    @GetMapping("/deliveries")
+    public Map<String, Object> deliveries(
+            @RequestParam(name = "limit", defaultValue = "20") int limit
+    ) {
+        List<AlertingService.DeliveryStatus> items = alertingService.deliveries(limit);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("total", items.size());
+        data.put("items", items);
+        return data;
+    }
+
     @PostMapping("/evaluate")
     public Map<String, Object> evaluate() {
         return result(alertingService.evaluate());
