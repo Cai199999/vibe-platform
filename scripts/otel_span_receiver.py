@@ -81,6 +81,7 @@ class SpanStore:
         self.by_service: dict[str, dict[str, Any]] = {}
         self.by_app: dict[str, dict[str, Any]] = {}
         self.prune()
+        self._restore_summary()
 
     # ------------------------------------------------------------
     # 保留策略
@@ -146,6 +147,33 @@ class SpanStore:
         self.path.touch(exist_ok=True)
         self.stats["rotations"] = int(self.stats.get("rotations", 0)) + 1
         self.prune()
+
+    def _restore_summary(self) -> None:
+        """启动时从 JSONL 回放聚合，避免 Collector 重启后 /summary 归零。"""
+        files = [self.path] if self.path.exists() else []
+        files.extend(self.rotated_files())
+        restored = 0
+        for path in files:
+            try:
+                with path.open("r", encoding="utf-8") as handle:
+                    for line in handle:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            record = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(record, dict):
+                            continue
+                        self._aggregate(record)
+                        restored += 1
+                        if restored >= 200_000:
+                            break
+            except OSError:
+                continue
+            if restored >= 200_000:
+                break
 
     # ------------------------------------------------------------
     # 聚合（供平台 Admin 查询）

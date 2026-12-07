@@ -83,3 +83,33 @@ AI 质量实测（真实 DeepSeek）：
 
 - 分数为人工判断分，与 v3 同口径等权平均；不是自动评分。
 - 产物评分只对已生成文件与实测负责，不推断“重新生成必然更好”。
+
+## 后续复验：完整 9 任务真实回归
+
+- 真实 DeepSeek 全量 **9/9 PASS**，自动验收 **9/9**
+  （含新增 `ai_agent`）。
+- P50 **215.7s** / P95 **322.1s**，Architect 成本 **¥0.75265**。
+  运行期间并行执行构建/测试，延迟应视为上界。
+- 产物：`reports/generated/2026-12-07T06-56-29-047-auto/`（9 个应用，
+  每个 31–33 个文件）。
+- 新业务产物复验（todo/crm/inventory/expense）：
+  - 空 POST 全部 **422**；
+  - `status` 过滤实测 `__none__` 返回 0；
+  - inventory 生成 `products 1-N movements` 与 product_id 下拉；
+  - 但库存首页仍有空白指标卡 + 静态低库存，UI 技术名文案仍在。
+- 业务产物重评：ToDo/CRM/库存/报销约 **74–78**（均值约 **76**，
+  高于旧产物的 73），主要提升来自 422/过滤/关联；UI 完成度仍限制上限。
+- AI Agent 在同一轮真实回归中 PASS 且 UI 验收通过。
+
+### 信号调整
+
+- G1：86 → **89**（完整 9 任务真实 9/9；人工接受率仍 PENDING）。
+- 其余目标不变；综合仍为 **90**。
+
+## Collector / Admin 增强
+
+- Collector 启动时从 JSONL 回放聚合，`/summary` 重启不再归零
+  （实测恢复 python-ai 38k+ / java-bff 25k+ spans）。
+- AdminPage 新增「生成应用运行态」面板：应用/租户、spans、错误率、
+  平均/最大延迟、最近 traceId 与 span。
+- 前端 **115 + build**、Python **1124** 通过。

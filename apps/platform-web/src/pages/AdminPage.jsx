@@ -8,6 +8,7 @@ import {
   fetchAdminFullstackMetrics,
   fetchAdminGateErrorStats,
   fetchAdminMetrics,
+  fetchAdminOtelApps,
   fetchAdminTestingMetrics,
   fetchAdminTestingReports,
   runAdminFlywheelAction,
@@ -939,6 +940,82 @@ function FlywheelPanel({ state, session, user, onRefresh }) {
   )
 }
 
+function OtelAppPanel({ state }) {
+  const apps = Object.entries(state.apps || {})
+  const services = Object.entries(state.services || {})
+  return (
+    <section className="admin-panel admin-table-panel" data-admin-otel>
+      <div className="admin-panel-head">
+        <div>
+          <h2>生成应用运行态</h2>
+          <p>
+            来自 OTel Collector 的 span 聚合：按租户 + 应用统计错误率与延迟，
+            覆盖 AI / Agent / 工具调用。
+          </p>
+        </div>
+        <span className="admin-panel-meta">
+          {NUMBER.format(apps.length)} 个应用 · {NUMBER.format(services.length)} 个服务
+        </span>
+      </div>
+
+      {state.error && (
+        <p className="admin-inline-error" role="alert">
+          <strong>Collector 暂不可用</strong>
+          <span>{String(state.error.message || state.error)}</span>
+        </p>
+      )}
+
+      {apps.length === 0 ? (
+        <p className="admin-panel-empty">还没有生成应用上报 span。</p>
+      ) : (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>应用 / 租户</th>
+                <th>Spans</th>
+                <th>错误率</th>
+                <th>平均 / 最大</th>
+                <th>最近 Trace</th>
+              </tr>
+            </thead>
+            <tbody>
+              {apps.map(([key, app]) => (
+                <tr key={key}>
+                  <td>
+                    <strong>{app.appName || app.appId || key}</strong>
+                    <div className="admin-gate-meta">
+                      <code>{app.appId || key}</code>
+                      <span>tenant: {app.tenantId || 'unknown'}</span>
+                    </div>
+                  </td>
+                  <td>{NUMBER.format(app.spans ?? 0)}</td>
+                  <td>
+                    {formatPercent(app.errorRate ?? 0)}
+                    <div className="admin-gate-meta">
+                      <span>{NUMBER.format(app.errors ?? 0)} 个错误</span>
+                    </div>
+                  </td>
+                  <td>
+                    {Math.round(app.avgDurationMs ?? 0)}ms /{' '}
+                    {Math.round(app.maxDurationMs ?? 0)}ms
+                  </td>
+                  <td>
+                    <code>{app.lastTraceId || '—'}</code>
+                    <div className="admin-gate-meta">
+                      <span>{app.lastSpanName || ''}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function AdminPage() {
   const { session, user } = useAuth()
   const abortRef = useRef(null)
@@ -971,6 +1048,12 @@ export default function AdminPage() {
     candidates: [],
     error: null,
   })
+  const [otelApps, setOtelApps] = useState({
+    status: 'loading',
+    apps: {},
+    services: {},
+    error: null,
+  })
 
   const load = useCallback(
     async ({ silent = false } = {}) => {
@@ -995,6 +1078,7 @@ export default function AdminPage() {
           testingReportsResult,
           flywheelSummaryResult,
           flywheelCandidatesResult,
+          otelAppsResult,
         ] = await Promise.allSettled([
           fetchAdminMetrics({
             token: session?.token,
@@ -1033,6 +1117,11 @@ export default function AdminPage() {
             role: user?.role,
             signal: controller.signal,
             limit: 20,
+          }),
+          fetchAdminOtelApps({
+            token: session?.token,
+            role: user?.role,
+            signal: controller.signal,
           }),
         ])
         if (controller.signal.aborted) return
@@ -1118,6 +1207,22 @@ export default function AdminPage() {
             summary: null,
             candidates: [],
             error: flywheelSummaryResult.reason,
+          })
+        }
+
+        if (otelAppsResult.status === 'fulfilled') {
+          setOtelApps({
+            status: 'ready',
+            apps: otelAppsResult.value?.apps ?? {},
+            services: otelAppsResult.value?.services ?? {},
+            error: otelAppsResult.value?.error ?? null,
+          })
+        } else {
+          setOtelApps({
+            status: 'error',
+            apps: {},
+            services: {},
+            error: otelAppsResult.reason,
           })
         }
 
@@ -1284,6 +1389,7 @@ export default function AdminPage() {
               user={user}
               onRefresh={() => load({ silent: true })}
             />
+            <OtelAppPanel state={otelApps} />
 
             <section className="admin-panel admin-chart-panel" aria-labelledby="agent-distribution-title">
               <div className="admin-panel-head">

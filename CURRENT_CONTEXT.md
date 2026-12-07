@@ -377,3 +377,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 六目标 v4：G1 86 / G2 85 / G3 88 / G4 89 / G5 95 / G6 94，综合 **90**（v3 89）；G5 关键为 BFF preview.open → 生成应用 ai.chat/ai.agent/ai.tool 同 trace + tenant/app 聚合告警。
 - 产物：4 个旧业务应用平均 **73/C**（未重新生成，旧缺陷仍在）；最新 AI Agent **87**（优化 85/评测 78/交互 90/可观测 94），真实 AI 评测 **7/7**、P50 875ms / P95 2578ms / 1297 tokens。
 - 外部/剩余：人工接受率、真实 IdP、云部署；完整 9 任务真实回归；企业语料 RAG；Collector 聚合重启归零；旧产物需重生成。详见 `docs/memory/2026-12-07_platform_and_artifact_eval_v4.md`。
+
+## 2026-12-07 · 完整 9 任务真实回归 + 运行态看板
+- 全量真实 G1 **9/9 PASS**、自动验收 9/9（含 ai_agent），P50 215.7s / P95 322.1s，Architect ¥0.75265（并行负载下延迟为上界）；产物 `reports/generated/2026-12-07T06-56-29-047-auto/`。
+- 新业务产物复验：空 POST 全部 422、status 过滤生效、inventory 生成 products→movements 关联；业务产物重评均值约 **76**（旧 73）；库存空白指标卡/静态低库存与 UI 技术名仍在。
+- Collector 启动回放 JSONL，/summary 重启不归零；AdminPage 新增生成应用运行态面板（span/错误率/延迟/最近 trace）。
+- 六目标 G1 调整 86→**89**，综合仍 **90**。Python **1124**、前端 115 + build。

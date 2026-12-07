@@ -175,3 +175,12 @@ export async function runAdminFlywheelAction({
     { token, role, signal, method: 'POST', body: payload },
   )
 }
+
+/**
+ * GET /api/v1/admin/otel/apps
+ *
+ * 生成应用运行态：Collector 按 service 与 tenant+app 聚合的 spans/errors。
+ */
+export async function fetchAdminOtelApps({ token, role, signal } = {}) {
+  return requestAdminJson('/api/v1/admin/otel/apps', { token, role, signal })
+}

@@ -151,6 +151,32 @@ class SpanStoreTest(unittest.TestCase):
         self.assertEqual(app["lastSpanName"], "ai.agent")
         self.assertIn("vibe-app", summary["services"])
 
+    def test_summary_restores_from_jsonl_after_restart(self) -> None:
+        store = self._store()
+        store.write(
+            [
+                {
+                    "traceId": "trace-1",
+                    "service": "vibe-app",
+                    "resource": {
+                        "service.name": "vibe-app",
+                        "tenant.id": "tenant_a",
+                        "app.id": "proj_1",
+                    },
+                    "status": {"code": 0},
+                    "startTimeUnixNano": 1,
+                    "endTimeUnixNano": 1_000_001,
+                    "name": "ai.chat",
+                }
+            ]
+        )
+
+        restarted = self._store()
+
+        summary = restarted.summary()
+        self.assertEqual(summary["apps"]["tenant_a|proj_1"]["spans"], 1)
+        self.assertIn("vibe-app", summary["services"])
+
     def test_write_creates_parent_directory(self) -> None:
         store = self._store()
         kept, dropped = store.write([_span("00000000000000000000000000000001")])
