@@ -392,3 +392,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 生成应用 `knowledge/**` + `search_knowledge` 工具（bigram 打分 Top-3）；真实回答退货期限 15 天，工具事件 running/done，763 tokens / 2.4s。
 - 后端 `?lowStock=1`（stock<=threshold，SQLite/ORM）；低库存/预警页自动给 DataList 加 query；真实两商品仅低库存命中。
 - `/api/v1/ai/agent/stream` SSE 工具循环 + token 流，面板“使用工具”切换；生成测试加 agent/stream 503。Python **1126**。
+
+## 2026-12-07 · 日总结与最终评估
+- 最终 CI PASS：Python **1126**、前端 **115 + build**、BFF **73**、Eval gate OK；平台自评 **99.0 A**（仅云部署未过）。
+- 六目标最终：G1 89 / G2 85 / G3 89 / G4 90 / G5 95 / G6 94，综合 **90**；完整 9 任务真实 9/9，AI Agent 约 **90**（7/7 金标，P50 1217ms/P95 2063ms，1595 tokens）。
+- 今日闭环：飞轮 v1.8–v1.11、生成器硬化（过滤/关联/422/契约列名/UI 文案/lowStock）、生成工程自动测试、AI Agent（流式/持久化/工具/RAG）、端到端 OTel + Admin 运行态面板。完整索引与边界见 `docs/memory/2026-12-07_day_summary.md`。
