@@ -336,3 +336,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 修复 BACKEND_BINDING 畸形 DDL 根因：`_snake` acronym（SKU→sku/ID→id）、`_column_map` 优先 ASCII fields、中文字段别名、库存流水/出入库实体消歧、表单 `*Id` 合并进实体并生成关系。
 - 真实 inventory 04-34：`products` 与 `movements` 列名正确、`products 1-N movements` 关系存在，UI 验收 1/1；422/过滤/关联选择复验通过。全量 Python **1118** 项通过。
 - 交互式修改仍走契约 `REVISE` / “追加修改需求”，未新增直接编辑 JSON 的编辑器。
+
+## 2026-12-07 · 生成工程自动测试 + 真实 API Agent
+- 全栈工程新增 `tests/api.test.mjs`（node:test）：健康、422、核心 CRUD、分页、AI 无 Key 503；自动登录鉴权工程。`npm test` 统一为 `node --test`，BuildVerifier 在 build 后执行并记录 `fullstack.tests.passed`。真实 todo：自动测试 1292ms 通过，沙盒 `npm test` 4/4。
+- AI 应用新增 `OPENAI_BASE_URL`（DeepSeek/兼容网关）；G1 任务集增加 `ai_agent`（9 个）。真实生成 AI 客服 Agent，以 DeepSeek Key + `https://api.deepseek.com` 调用 `/api/v1/ai/chat` 返回 200 与真实模型回答。边界：仅 OpenAI 兼容接口，未做通用 OpenAPI 第三方接入。
+- 全量 Python **1120** 项通过。详见 `docs/memory/2026-12-07_generated_tests_and_ai_agent.md`。

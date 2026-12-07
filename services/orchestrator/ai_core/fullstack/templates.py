@@ -1815,6 +1815,191 @@ try {
 """
 
 # ------------------------------------------------------------
+# tests/api.test.mjs：生成工程自带的最小 HTTP 自动测试
+# ------------------------------------------------------------
+GENERATED_API_TEST_TEMPLATE = r"""// 由平台生成：启动真实 Express 服务，验证健康检查、必填校验、
+// 核心 CRUD 与分页。`npm test` 在 BuildVerifier 中执行。
+import { after, before, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const ROUTES = JSON.parse(readFileSync('server/api-routes.json', 'utf8'))
+const SCHEMA = JSON.parse(readFileSync(ROUTES.coreSchema, 'utf8'))
+const PORT = 34000 + (process.pid % 1000)
+const BASE = `http://127.0.0.1:${PORT}`
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+let child = null
+let token = ''
+const authHeaders = () => (token ? { Authorization: `Bearer ${token}` } : {})
+
+before(async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'vibe-tests-'))
+  child = spawn(process.execPath, ['server/index.js'], {
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      DATA_DIR: dataDir,
+      NODE_ENV: 'test',
+      DB_SEED: 'false',
+    },
+    stdio: 'ignore',
+  })
+  let ready = false
+  for (let index = 0; index < 120; index += 1) {
+    try {
+      const response = await fetch(`${BASE}/api/health`)
+      if (response.ok) {
+        ready = true
+        break
+      }
+    } catch (_error) {
+      // server 尚未监听
+    }
+    await sleep(100)
+  }
+  if (!ready) throw new Error('生成的 Express 服务未能在 12s 内就绪')
+  if (existsSync('server/auth.js')) {
+    const login = (ROUTES.routes || []).find(
+      (route) => route.method === 'POST' && /\/login$/.test(route.path),
+    )
+    if (login) {
+      const response = await fetch(BASE + login.path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'admin123' }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        token = data.token || data.accessToken || data.access_token || ''
+      }
+    }
+  }
+})
+
+after(() => {
+  if (child) child.kill('SIGTERM')
+})
+
+test('health check returns 200', async () => {
+  const response = await fetch(`${BASE}/api/health`)
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.ok(['ok', 'degraded'].includes(String(data.status)))
+})
+
+const meta = SCHEMA.columnMeta || {}
+const skip = new Set(['id', 'created_at', 'updated_at', 'tenant_id'])
+const required = Object.entries(meta)
+  .filter(
+    ([name, item]) =>
+      !skip.has(name) &&
+      !item.primary &&
+      !item.autoIncrement &&
+      !item.nullable &&
+      !item.hasDefault,
+  )
+  .map(([name]) => name)
+
+const sampleValue = (item) => {
+  if (item.sqliteType === 'INTEGER') return 1
+  if (item.sqliteType === 'REAL') return 1.5
+  return `test-${Date.now()}`
+}
+
+test('missing required fields return 422', async () => {
+  if (required.length === 0) return
+  const response = await fetch(BASE + ROUTES.collection, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: '{}',
+  })
+  assert.equal(response.status, 422)
+})
+
+test('core CRUD round trip', async () => {
+  if (existsSync('server/auth.js') && !token) return
+  const payload = {}
+  for (const [name, item] of Object.entries(meta)) {
+    if (skip.has(name) || item.primary || item.autoIncrement) continue
+    payload[name] = sampleValue(item)
+  }
+  let response = await fetch(BASE + ROUTES.collection, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  assert.equal(response.status, 201)
+  const created = await response.json()
+  const id = created.id ?? created.item?.id
+  assert.ok(id, 'create response must include id')
+
+  const itemPath = ROUTES.item.replace(':id', String(id))
+  response = await fetch(BASE + itemPath, { headers: authHeaders() })
+  assert.equal(response.status, 200)
+
+  const textColumn = Object.keys(payload).find(
+    (name) => typeof payload[name] === 'string',
+  )
+  if (textColumn) {
+    const updated = `updated-${Date.now()}`
+    response = await fetch(BASE + itemPath, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ [textColumn]: updated }),
+    })
+    assert.equal(response.status, 200)
+    response = await fetch(BASE + itemPath, { headers: authHeaders() })
+    const detail = await response.json()
+    assert.equal((detail.item || detail)[textColumn], updated)
+  }
+
+  response = await fetch(BASE + itemPath, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  })
+  assert.equal(response.status, 200)
+  response = await fetch(BASE + itemPath, { headers: authHeaders() })
+  assert.equal(response.status, 404)
+})
+
+test('collection pagination', async () => {
+  if (existsSync('server/auth.js') && !token) return
+  const response = await fetch(`${BASE}${ROUTES.collection}?page=1&size=1`, {
+    headers: authHeaders(),
+  })
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal(Array.isArray(data.items), true)
+})
+
+test('AI chat endpoint is wired and fails closed without key', async () => {
+  const route = (ROUTES.routes || []).find(
+    (item) => item.method === 'POST' && item.path === '/api/v1/ai/chat',
+  )
+  if (!route) return
+  const response = await fetch(BASE + route.path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({
+      messages: [{ role: 'user', content: 'ping' }],
+    }),
+  })
+  if (process.env.OPENAI_API_KEY) {
+    assert.ok([200, 503].includes(response.status))
+    return
+  }
+  assert.equal(response.status, 503)
+  const data = await response.json()
+  assert.equal(data.code, 'AI_NOT_CONFIGURED')
+})
+"""
+
+
+# ------------------------------------------------------------
 # scripts/dev.mjs：同时启动 Vite 与 Express
 # ------------------------------------------------------------
 DEV_SCRIPT_TEMPLATE = r"""// 由 FullstackGraph 生成：同时拉起前端 Vite 与 Express 后端。

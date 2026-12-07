@@ -1899,6 +1899,7 @@ class GraphTests(unittest.TestCase):
             [
                 (sandbox.handle.sandbox_id, "install"),
                 (sandbox.handle.sandbox_id, "build"),
+                (sandbox.handle.sandbox_id, "test"),
             ],
         )
         self.assertEqual(sandbox.restarts, [(sandbox.handle.sandbox_id, "/api/health")])
@@ -1963,6 +1964,7 @@ class GraphTests(unittest.TestCase):
             [
                 (sandbox.handle.sandbox_id, "install"),
                 (sandbox.handle.sandbox_id, "build"),
+                (sandbox.handle.sandbox_id, "test"),
             ],
         )
         self.assertEqual(outcome["table"], "todos")
@@ -2065,6 +2067,7 @@ class GraphTests(unittest.TestCase):
             [
                 (sandbox.handle.sandbox_id, "install"),
                 (sandbox.handle.sandbox_id, "build"),
+                (sandbox.handle.sandbox_id, "test"),
             ],
         )
         self.assertEqual(sandbox.restarts, [(sandbox.handle.sandbox_id, "/api/health")])
@@ -2195,6 +2198,7 @@ class GraphTests(unittest.TestCase):
             [
                 (sandbox.handle.sandbox_id, "install"),
                 (sandbox.handle.sandbox_id, "build"),
+                (sandbox.handle.sandbox_id, "test"),
             ],
         )
         self.assertEqual(sandbox.restarts, [(sandbox.handle.sandbox_id, "/api/health")])
@@ -2455,6 +2459,7 @@ class GraphTests(unittest.TestCase):
             [
                 (sandbox.handle.sandbox_id, "install"),
                 (sandbox.handle.sandbox_id, "build"),
+                (sandbox.handle.sandbox_id, "test"),
             ],
         )
         self.assertEqual(sandbox.restarts, [(sandbox.handle.sandbox_id, "/api/health")])

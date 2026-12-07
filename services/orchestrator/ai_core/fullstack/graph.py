@@ -2069,16 +2069,67 @@ class FullstackGraphRunner:
                 "quality_tier": policy.tier,
                 **visual_updates,
             }
+        # 生成工程自带的 HTTP 自动测试：健康检查 / 422 / CRUD / 分页。
+        test_attempts = 0
+        if options.mode != "frontend" and "tests/api.test.mjs" in (
+            state.get("files") or []
+        ):
+            test_result, test_attempts = _run("test", "npm run test")
+            if test_result.success:
+                self._emit(
+                    "fullstack.tests.passed",
+                    {
+                        "runId": state.get("run_id"),
+                        "node": "BuildVerifier",
+                        "attempts": test_attempts,
+                        "durationMs": test_result.duration_ms,
+                    },
+                )
+            else:
+                test_logs = test_result.logs or "自动测试失败且没有日志"
+                self._emit(
+                    "fullstack.tests.failed",
+                    {
+                        "runId": state.get("run_id"),
+                        "node": "BuildVerifier",
+                        "attempts": test_attempts,
+                        "exitCode": test_result.exit_code,
+                        "logs": test_logs[-4000:],
+                    },
+                )
+                if policy.blocking:
+                    self._node_failed(
+                        "BuildVerifier",
+                        state,
+                        FullstackBuildError(
+                            f"npm run test 退出码 {test_result.exit_code}"
+                        ),
+                    )
+                    raise FullstackBuildError(
+                        "生成工程未通过自动测试：\n" + test_logs[-4000:]
+                    )
+                warnings = self._warn(
+                    state,
+                    f"{L1_WARNING_TEXT} 自动测试失败（已重试 "
+                    f"{test_attempts - 1} 次），继续启动沙盒："
+                    f"{test_logs[-500:]}",
+                )
         self._node_completed(
             "BuildVerifier",
             state,
-            f"npm run build 通过（{result.duration_ms}ms）",
+            f"npm run build 通过（{result.duration_ms}ms）"
+            + (
+                f"，自动测试通过（{test_result.duration_ms}ms）"
+                if test_attempts and test_result.success
+                else ""
+            ),
             [],
             started,
         )
         return {
             "warnings": warnings,
             "build_retry_count": build_attempts - 1,
+            "test_retry_count": max(0, test_attempts - 1),
             "quality_tier": policy.tier,
             **visual_updates,
         }

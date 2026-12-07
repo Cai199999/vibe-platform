@@ -291,6 +291,16 @@ const TASKS = [
     flow: '浏览课程 -> 按分类筛选 -> 学生报名 -> 查看报名状态',
   },
   {
+    id: 'ai_agent',
+    name: 'AI 客服 Agent',
+    goal:
+      '做一个 AI 客服助手：对话界面，用户消息调用真实大模型 API，' +
+      '展示回复并支持多轮对话与清空；核心实体 Conversation(id, question, ' +
+      'answer, createdAt)；数据持久化到 MySQL。',
+    entities: 'Conversation(id, question, answer, createdAt)',
+    flow: '输入问题 -> 调用大模型 -> 展示回答 -> 清空对话',
+  },
+  {
     id: 'shipment',
     name: '物流运单跟踪',
     goal:

@@ -43,6 +43,7 @@ from ai_core.fullstack.templates import (
     ENV_EXAMPLE_TEMPLATE,
     EXPRESS_SERVER_TEMPLATE,
     FRONTEND_AUTH_GATE_TEMPLATE,
+    GENERATED_API_TEST_TEMPLATE,
     MIGRATE_SCRIPT_TEMPLATE,
     MIGRATION_RUNNER_TEMPLATE,
     README_TEMPLATE,
@@ -2376,11 +2377,19 @@ OPENAI_VERSION = "^4.104.0"
 _AI_BACKEND_MIDDLEWARE = r"""// AI-Native：OpenAI SDK 真实调用。密钥只从环境变量读取，
 // 缺失时返回 503，绝不生成伪造的模型结果。
 const AI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini'
+// OpenAI-compatible 网关（DeepSeek / 自建代理）通过 OPENAI_BASE_URL 接入；
+// 留空时使用 openai 官方默认地址。
+const AI_BASE_URL = String(process.env.OPENAI_BASE_URL || '').trim()
 let openaiClient = null
 const getOpenAIClient = () => {
   const apiKey = String(process.env.OPENAI_API_KEY || '').trim()
   if (!apiKey) return null
-  if (!openaiClient) openaiClient = new OpenAI({ apiKey })
+  if (!openaiClient) {
+    openaiClient = new OpenAI({
+      apiKey,
+      ...(AI_BASE_URL ? { baseURL: AI_BASE_URL } : {}),
+    })
+  }
   return openaiClient
 }
 const aiNotConfigured = (response) =>
@@ -3206,7 +3215,9 @@ def generate_backend_bundle(
         "PORT=3000\n"
         "CORS_ORIGINS='https://your-frontend.example.com'\n"
         + (
-            "OPENAI_API_KEY='<仅在服务端注入>'\n" "OPENAI_MODEL=gpt-4o-mini\n"
+            "OPENAI_API_KEY='<仅在服务端注入>'\n"
+            "OPENAI_BASE_URL='<可选：OpenAI 兼容网关>'\n"
+            "OPENAI_MODEL=gpt-4o-mini\n"
             if ai["enabled"]
             else ""
         )
@@ -3239,6 +3250,8 @@ def generate_backend_bundle(
     files = {
         "server/index.js": server_code,
         "server/README.md": readme,
+        # 生成工程自带 HTTP 自动测试：BuildVerifier 会执行 npm test。
+        "tests/api.test.mjs": GENERATED_API_TEST_TEMPLATE,
         **security["files"],
         **auth_files,
         # 前后端联调的唯一事实来源：BuildVerifier / 前端生成都读取该清单，
@@ -3340,7 +3353,7 @@ def generate_backend_bundle(
             "ai": {
                 "enabled": bool(ai["enabled"]),
                 "model": "gpt-4o-mini",
-                "env": ["OPENAI_API_KEY", "OPENAI_MODEL"],
+                "env": ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"],
                 "routes": [
                     {"method": method, "path": path, "source": source}
                     for method, path, source in ai["routes_registered"]
@@ -5223,6 +5236,7 @@ def ensure_dev_runner_files(existing_package: str | None) -> dict[str, str]:
         return {}
     scripts["dev"] = "node scripts/dev.mjs"
     scripts.setdefault("dev:vite", "vite")
+    scripts["test"] = "node --test"
     return {
         "package.json": json.dumps(package, ensure_ascii=False, indent=2) + "\n",
         "scripts/dev.mjs": DEV_SCRIPT_TEMPLATE,
@@ -5381,6 +5395,7 @@ def generate_frontend_bundle(
     scripts = package.setdefault("scripts", {})
     scripts["dev"] = "node scripts/dev.mjs"
     scripts["dev:vite"] = "vite"
+    scripts["test"] = "node --test"
     # 前端工具类生态 Skill 要求优先使用 lucide-react（图标）与 clsx（类名
     # 合并）。导入项目可能没有这两个依赖，必须在写 package.json 时补齐，
     # 否则 Coder 一旦按 Skill 生成 import，构建会因模块不存在而失败。
@@ -5454,13 +5469,15 @@ def generate_infra_bundle(contract: ArchitectContract) -> GeneratedBundle:
             "\n# ---- AI-Native（OpenAI）----\n"
             "# 仅在后端服务端注入；禁止写入前端 / 提交到 Git。\n"
             "OPENAI_API_KEY=\n"
+            "OPENAI_BASE_URL=\n"
             "OPENAI_MODEL=gpt-4o-mini\n"
         )
         deploy_guide += (
             "\n## AI 能力\n\n"
             "1. 在平台密钥管理中配置 `OPENAI_API_KEY`，不要写进镜像或仓库；\n"
-            "2. `OPENAI_MODEL` 默认 `gpt-4o-mini`，可按成本与质量调整；\n"
-            "3. 未配置密钥时 `/api/v1/ai/*` 返回 503 `AI_NOT_CONFIGURED`。\n"
+            "2. `OPENAI_BASE_URL` 留空用 OpenAI 官方；DeepSeek 等兼容网关填其地址；\n"
+            "3. `OPENAI_MODEL` 默认 `gpt-4o-mini`，可按成本与质量调整；\n"
+            "4. 未配置密钥时 `/api/v1/ai/*` 返回 503 `AI_NOT_CONFIGURED`。\n"
         )
     files = {
         "Dockerfile": render(BACKEND_DOCKERFILE_TEMPLATE),

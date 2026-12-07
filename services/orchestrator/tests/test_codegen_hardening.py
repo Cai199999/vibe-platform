@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import unittest
 
+from ai_core.fullstack.coders import _AI_BACKEND_MIDDLEWARE
 from ai_core.fullstack.templates import (
     EXPRESS_SERVER_TEMPLATE,
+    GENERATED_API_TEST_TEMPLATE,
     SEQUELIZE_DB_TEMPLATE,
 )
 
@@ -15,9 +17,7 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("function assertRequired", SEQUELIZE_DB_TEMPLATE)
         self.assertIn("VALIDATION_REQUIRED_FIELDS", SEQUELIZE_DB_TEMPLATE)
         self.assertIn("assertRequired(TABLE, values)", SEQUELIZE_DB_TEMPLATE)
-        self.assertIn(
-            "assertRequired(def.table, values)", SEQUELIZE_DB_TEMPLATE
-        )
+        self.assertIn("assertRequired(def.table, values)", SEQUELIZE_DB_TEMPLATE)
         # 只有种子数据允许补样例默认值。
         self.assertIn(
             "buildValues(row, { allowDefaults: true })", SEQUELIZE_DB_TEMPLATE
@@ -25,9 +25,7 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("if (allowDefaults)", SEQUELIZE_DB_TEMPLATE)
         # 审计时间列由服务端自动补，不计入用户必填字段。
         self.assertIn("const AUTO_COLUMNS = new Set([", SEQUELIZE_DB_TEMPLATE)
-        self.assertIn(
-            "values.created_at = nowIso", SEQUELIZE_DB_TEMPLATE
-        )
+        self.assertIn("values.created_at = nowIso", SEQUELIZE_DB_TEMPLATE)
 
     def test_list_filters_are_whitelisted_and_applied(self) -> None:
         self.assertIn("function normalizeFilters", SEQUELIZE_DB_TEMPLATE)
@@ -37,12 +35,22 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("filters: request.query", EXPRESS_SERVER_TEMPLATE)
         self.assertIn("sqliteFilterClause(TABLE, active)", SEQUELIZE_DB_TEMPLATE)
 
+    def test_generated_project_ships_api_tests(self) -> None:
+        self.assertIn("node:test", GENERATED_API_TEST_TEMPLATE)
+        self.assertIn("missing required fields return 422", GENERATED_API_TEST_TEMPLATE)
+        self.assertIn("core CRUD round trip", GENERATED_API_TEST_TEMPLATE)
+        self.assertIn("server/api-routes.json", GENERATED_API_TEST_TEMPLATE)
+        self.assertIn("DATA_DIR", GENERATED_API_TEST_TEMPLATE)
+
+    def test_ai_client_supports_openai_compatible_base_url(self) -> None:
+        self.assertIn("OPENAI_BASE_URL", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("baseURL", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("AI_NOT_CONFIGURED", _AI_BACKEND_MIDDLEWARE)
+
     def test_validation_error_returns_422_envelope(self) -> None:
         self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)
         self.assertIn("const status = error.status || 500", EXPRESS_SERVER_TEMPLATE)
-        self.assertIn(
-            "code: error.code || 'INTERNAL_ERROR'", EXPRESS_SERVER_TEMPLATE
-        )
+        self.assertIn("code: error.code || 'INTERNAL_ERROR'", EXPRESS_SERVER_TEMPLATE)
         self.assertIn("...(error.fields", EXPRESS_SERVER_TEMPLATE)
 
 

@@ -1288,6 +1288,7 @@ def _render_package_json(
             "dev": "vite --host 0.0.0.0",
             "build": "vite build",
             "preview": "vite preview --host 0.0.0.0",
+            "test": "node --test",
         },
         "dependencies": dependencies,
         "devDependencies": dev_dependencies,
