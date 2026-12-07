@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from ai_core.a2a import A2AFeedbackLog, A2A_LOG
+from ai_core.a2a_contract import A2AViolation
 from ai_core.agent.events import EventSink
 from ai_core.collaboration.fastpath import FastPathGrant, FastPathPolicy
 from ai_core.collaboration.inbox import ArchitectInbox
@@ -29,11 +31,15 @@ class CollaborationBridge:
         ledger: ActionLedger | None = None,
         sink: EventSink | None = None,
         fastpath: FastPathPolicy | None = None,
+        a2a_log: A2AFeedbackLog | None = None,
     ) -> None:
         self.inbox = inbox or ArchitectInbox()
         self.ledger = ledger or ActionLedger()
         self.sink = sink
         self.fastpath = fastpath or FastPathPolicy()
+        # 与 Fullstack / Architect 的 A2AFeedbackLog.publish 共用同一门禁：
+        # 任何改道 / 快速通道都必须先通过允许矩阵。
+        self.a2a_log = a2a_log or A2A_LOG
 
     def issue_fast_path(
         self,
@@ -81,6 +87,13 @@ class CollaborationBridge:
         无论哪种模式，都会向 Architect 收件箱写入摘要；区别只是是否阻塞。
         """
         data = _feedback_dict(feedback)
+        gate = self.a2a_log.check(feedback)
+        if not gate["allowed"]:
+            raise A2AViolation(
+                data,
+                gate.get("errors") or [],
+                gate.get("violation"),
+            )
         decision = self.fastpath.check(
             grant_id,
             from_agent=str(data.get("fromAgent") or ""),

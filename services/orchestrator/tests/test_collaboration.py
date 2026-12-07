@@ -8,8 +8,10 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ai_core.a2a import build_feedback
+from ai_core.a2a import A2AFeedbackLog, build_feedback
+from ai_core.a2a_contract import A2AViolation
 from ai_core.collaboration.a2a_bridge import CollaborationBridge
+from ai_core.decisions.ledger import DECISION_A2A_EDGE, DecisionLedger
 from ai_core.collaboration.clarification import (
     ClarificationBridge,
     ClarificationError,
@@ -615,7 +617,40 @@ class FullstackIntegrationTest(unittest.TestCase):
         self.assertTrue(any(event[0] == "agent.action" for event in sink.events))
 
 
+class _NoopViolationArchive:
+    def push(self, tenant, violation):
+        return False
+
+    def list(self, tenant, limit=50):
+        return []
+
+
 class CollaborationBridgeTest(unittest.TestCase):
+    def test_forbidden_edge_is_rejected_by_runtime_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = DecisionLedger(Path(tmp) / "decisions")
+            log = A2AFeedbackLog(
+                gate_enabled=True,
+                decision_ledger=ledger,
+                archive=_NoopViolationArchive(),
+            )
+            bridge = CollaborationBridge(sink=RecordingSink(), a2a_log=log)
+
+            with self.assertRaises(A2AViolation):
+                bridge.ingest_feedback(
+                    _feedback(
+                        from_agent="InfraCoder",
+                        to_agent="DBACoder",
+                        kind="delivery_ready",
+                        requested_action="PACKAGE",
+                    )
+                )
+
+            self.assertEqual(len(log.list_violations(tenant="default")), 1)
+            denied = ledger.list("default", kind=DECISION_A2A_EDGE, outcome="DENY")
+            self.assertEqual(len(denied), 1)
+            self.assertEqual(bridge.inbox.summaries("run_proto"), [])
+
     def test_feedback_is_ingested_and_action_emitted(self) -> None:
         sink = RecordingSink()
         bridge = CollaborationBridge(sink=sink)

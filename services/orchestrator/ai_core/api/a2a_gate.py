@@ -5,10 +5,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ai_core.a2a import A2A_LOG
+from ai_core.api.flywheel import tenant_id
 
 router = APIRouter(prefix="/api/v1/internal/a2a/gate", tags=["a2a-gate"])
 
@@ -31,9 +32,12 @@ class A2AEdgeRequest(_CamelModel):
 
 
 @router.get("/violations")
-def list_violations(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
-    items = A2A_LOG.list_violations(limit)
-    return {"count": len(items), "items": items}
+def list_violations(
+    limit: int = Query(default=50, ge=1, le=200),
+    tenant: str = Depends(tenant_id),
+) -> dict[str, Any]:
+    items = A2A_LOG.list_violations(limit, tenant=tenant)
+    return {"count": len(items), "tenantId": tenant, "items": items}
 
 
 @router.post("/check")

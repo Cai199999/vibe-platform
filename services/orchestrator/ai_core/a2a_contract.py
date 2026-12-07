@@ -46,6 +46,8 @@ A2A_ALLOWED: frozenset[tuple[str, str, str, str]] = frozenset(
             "WAIT_FOR_CONTRACT",
         ),
         ("Architect", "BackendCoder", "contract_confirmed", "GENERATE_WITH_CONTRACT"),
+        # 交付阶段：InfraCoder 完成打包后向 Architect 汇报交付就绪。
+        ("InfraCoder", "Architect", "delivery_ready", "PACKAGE"),
     }
 )
 

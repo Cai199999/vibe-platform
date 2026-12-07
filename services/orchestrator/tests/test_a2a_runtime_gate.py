@@ -11,7 +11,14 @@ from ai_core.a2a_contract import A2AViolation
 from ai_core.decisions.ledger import DECISION_A2A_EDGE, DecisionLedger
 
 
-def _edge(*, source: str, target: str, kind: str, action: str):
+def _edge(
+    *,
+    source: str,
+    target: str,
+    kind: str,
+    action: str,
+    tenant: str = "",
+):
     return build_feedback(
         run_id="run_gate",
         from_agent=source,
@@ -19,7 +26,20 @@ def _edge(*, source: str, target: str, kind: str, action: str):
         kind=kind,
         requested_action=action,
         summary="runtime gate drill",
+        payload={"tenantId": tenant} if tenant else {},
     )
+
+
+class _FakeArchive:
+    def __init__(self) -> None:
+        self.items: list[dict] = []
+
+    def push(self, tenant: str, violation: dict) -> bool:
+        self.items.insert(0, {**violation, "tenantId": tenant})
+        return True
+
+    def list(self, tenant: str, limit: int = 50) -> list[dict]:
+        return [item for item in self.items if item.get("tenantId") == tenant][:limit]
 
 
 class A2ARuntimeGateTest(unittest.TestCase):
@@ -102,6 +122,34 @@ class A2ARuntimeGateTest(unittest.TestCase):
         self.assertEqual(item["feedbackId"][:4], "a2a_")
         self.assertEqual(len(log.list_for_run("run_gate")), 1)
         self.assertEqual(log.list_violations(), [])
+
+    def test_violations_are_shared_across_replicas(self) -> None:
+        archive = _FakeArchive()
+        replica_a = A2AFeedbackLog(
+            gate_enabled=True,
+            decision_ledger=self.ledger,
+            archive=archive,
+        )
+        with self.assertRaises(A2AViolation):
+            replica_a.publish(
+                _edge(
+                    source="Applier",
+                    target="Architect",
+                    kind="code_repair",
+                    action="REPAIR_CODE",
+                    tenant="tenant_a",
+                )
+            )
+        # 第二个副本本地没有记录，但通过归档能看到同一越权事件。
+        replica_b = A2AFeedbackLog(
+            gate_enabled=True,
+            decision_ledger=self.ledger,
+            archive=archive,
+        )
+        items = replica_b.list_violations(tenant="tenant_a")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["tenantId"], "tenant_a")
+        self.assertEqual(replica_b.list_violations(tenant="tenant_b"), [])
 
     def test_contract_validation_edges_are_allowed(self) -> None:
         self.log.publish(

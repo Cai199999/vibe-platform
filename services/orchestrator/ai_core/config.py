@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     decision_ledger_dir: str = "data/decisions"
     # A2A 允许矩阵运行时门禁：越权边直接拒绝并写审计台账。
     a2a_runtime_gate_enabled: bool = True
+    # 越权事件跨副本归档：Redis 不可用时回退进程内列表。
+    a2a_violation_archive_enabled: bool = True
+    a2a_violation_redis_prefix: str = "vibe:a2a:violations"
     # canary 初始流量百分比；候选必须人工审批后才能进入灰度。
     flywheel_canary_percent: int = 10
     # 仅评测用：强制指定候选 ID，跳过灰度分桶；默认空，不影响正常流量。

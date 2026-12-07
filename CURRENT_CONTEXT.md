@@ -307,3 +307,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - HITL 统一台账：`record_human_decision` 接入 Architect（澄清/契约/冲突/取消）、Agent（澄清/安全路径/审批/取消）、Fullstack 澄清、Direct Ops 共 10 个入口；`/internal/decisions` 支持 `runId`/`projectId` 过滤。
 - 真实 mock Architect 探针：澄清 ANSWER + 契约 CONFIRM 写入同一哈希链，按 Run 查 2 条、按项目 3 条、`verify=True`；相关测试 169 项通过。
 - v1.10 **PROMOTED**，旧计划 11 DONE / 2 TODO（`a2a_runtime_gate`、`collaboration_bridge_gate` 已 ready）。详见 `docs/memory/2026-12-07_flywheel_v1_10.md`。
+
+## 2026-12-07 · 飞轮 v1.11（A2A 跨副本归档 / bridge 门禁）
+- A2A 越权事件新增 Redis 租户级归档（LPUSH/LTRIM/TTL，不可用回退内存）；`list_violations(tenant)` 合并本副本与归档，API 按 `X-Tenant-Id` 查询。真实跨进程：replica B 本地 0、merged 1；HTTP 403；租户间隔离。
+- `CollaborationBridge.ingest_feedback` 先过 `A2AFeedbackLog.check`，越权抛 `A2AViolation` 并写决策台账；允许矩阵补充 `InfraCoder→Architect delivery_ready/PACKAGE`。
+- 验证：A2A/协作 37 项、原型/错误路由 21 项通过；python-ai 重建。v1.11 **PROMOTED**，旧计划 **13/13 DONE**。
+- 下一步必须先基于最新六目标信号重建计划（否则 `LOOP_NO_READY_TASK`）。详见 `docs/memory/2026-12-07_flywheel_v1_11.md`。

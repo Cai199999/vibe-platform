@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from ai_core.a2a_contract import A2AViolation, validate_a2a_feedback
+from ai_core.a2a_violations import A2AViolationArchive
 from ai_core.decisions import DECISION_A2A_EDGE, get_decision_ledger
 
 MAX_FEEDBACK_PER_RUN = 100
@@ -99,6 +100,7 @@ class A2AFeedbackLog:
         *,
         gate_enabled: bool | None = None,
         decision_ledger: Any = None,
+        archive: Any = None,
     ) -> None:
         self._lock = threading.Lock()
         self._max = max(1, int(max_per_run))
@@ -106,6 +108,8 @@ class A2AFeedbackLog:
         # None 表示跟随 settings（默认开启）；测试可显式关闭或注入台账。
         self._gate_enabled = gate_enabled
         self._ledger = decision_ledger
+        self._archive = archive
+        self._archive_ready = archive is not None
         self._violations: list[dict[str, Any]] = []
 
     def publish(self, feedback: A2AFeedback | dict[str, Any]) -> dict[str, Any]:
@@ -131,9 +135,61 @@ class A2AFeedbackLog:
         violation = self._record_violation(item, errors)
         return {"allowed": False, "errors": errors, "violation": violation}
 
-    def list_violations(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_violations(
+        self, limit: int = 50, tenant: str = ""
+    ) -> list[dict[str, Any]]:
+        """本副本 + Redis 归档合并，按时间倒序去重。
+
+        不传 tenant 时只返回本副本记录；传 tenant 时同时读取跨副本
+        归档，解决多副本各看各的问题。
+        """
+        size = max(1, min(MAX_VIOLATIONS, int(limit)))
         with self._lock:
-            return [dict(item) for item in reversed(self._violations[-limit:])]
+            local = [dict(item) for item in self._violations]
+        if tenant:
+            local = [
+                item
+                for item in local
+                if str(item.get("tenantId") or "default") == tenant
+            ]
+        merged: dict[str, dict[str, Any]] = {}
+        archive = self._archive_instance()
+        if tenant and archive is not None:
+            try:
+                for item in archive.list(tenant, size):
+                    merged[str(item.get("violationId") or "")] = item
+            except Exception:  # noqa: BLE001 - 归档故障不影响本地列表
+                logger.warning("A2A violation archive list failed", exc_info=True)
+        for item in local:
+            merged[str(item.get("violationId") or "")] = item
+        items = sorted(
+            merged.values(),
+            key=lambda item: str(item.get("at") or ""),
+            reverse=True,
+        )
+        return [dict(item) for item in items[:size]]
+
+    def _archive_instance(self) -> Any:
+        if self._archive_ready:
+            return self._archive
+        self._archive_ready = True
+        try:
+            from ai_core.config import get_settings
+
+            settings = get_settings()
+            self._archive = A2AViolationArchive(
+                enabled=bool(getattr(settings, "a2a_violation_archive_enabled", True)),
+                prefix=str(
+                    getattr(
+                        settings,
+                        "a2a_violation_redis_prefix",
+                        "vibe:a2a:violations",
+                    )
+                ),
+            )
+        except Exception:  # noqa: BLE001 - 配置不可用时只保留本地列表
+            self._archive = None
+        return self._archive
 
     def clear_violations(self) -> None:
         with self._lock:
@@ -197,6 +253,7 @@ class A2AFeedbackLog:
 
         violation = {
             "violationId": f"a2a_viol_{uuid.uuid4().hex[:16]}",
+            "tenantId": tenant,
             "feedbackId": item.get("feedbackId"),
             "runId": item.get("runId"),
             "fromAgent": item.get("fromAgent"),
@@ -211,6 +268,9 @@ class A2AFeedbackLog:
             self._violations.append(violation)
             if len(self._violations) > MAX_VIOLATIONS:
                 del self._violations[: len(self._violations) - MAX_VIOLATIONS]
+        archive = self._archive_instance()
+        if archive is not None:
+            archive.push(tenant, violation)
         return violation
 
     def list_for_run(self, run_id: str) -> list[dict[str, Any]]:
