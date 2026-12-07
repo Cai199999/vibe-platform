@@ -2522,6 +2522,81 @@ const persistAiTurn = async (question, answer) => {
 }
 const lastUserMessage = (messages) =>
   [...messages].reverse().find((item) => item.role === 'user')?.content || ''
+
+// 轻量 RAG：读取应用内 knowledge/*.md|txt，按中文 bigram/英文单词做 BM25 风格打分。
+const KNOWLEDGE_DIR = String(process.env.AI_KNOWLEDGE_DIR || 'knowledge')
+let knowledgeCache = null
+const knowledgeTokens = (text) => {
+  const tokens = new Set()
+  const lowered = String(text || '').toLowerCase()
+  for (const word of lowered.match(/[a-z0-9_]{2,}/g) || []) tokens.add(word)
+  for (const seq of lowered.match(/[\u4e00-\u9fff]+/g) || []) {
+    for (let index = 0; index < seq.length; index += 1) {
+      tokens.add(seq[index])
+      if (index + 1 < seq.length) tokens.add(seq.slice(index, index + 2))
+    }
+  }
+  return tokens
+}
+const walkKnowledgeFiles = (directory, files = []) => {
+  try {
+    for (const name of readdirSync(directory)) {
+      const path = join(directory, name)
+      const stat = statSync(path)
+      if (stat.isDirectory()) walkKnowledgeFiles(path, files)
+      else if (/\.(md|txt)$/i.test(name)) files.push(path)
+    }
+  } catch (_error) {
+    // 目录不存在时 RAG 返回空结果
+  }
+  return files
+}
+const loadKnowledge = () => {
+  if (knowledgeCache) return knowledgeCache
+  const chunks = []
+  for (const path of walkKnowledgeFiles(KNOWLEDGE_DIR)) {
+    let content = ''
+    try {
+      content = readFileSync(path, 'utf8')
+    } catch (_error) {
+      continue
+    }
+    for (const part of content.split(/\n(?=#{1,6}\s)/)) {
+      const text = part.trim()
+      if (!text) continue
+      const heading = (text.match(/^#{1,6}\s+(.+)$/m) || [])[1] || path
+      chunks.push({ path, section: heading, text: text.slice(0, 4000) })
+      if (chunks.length >= 500) break
+    }
+    if (chunks.length >= 500) break
+  }
+  knowledgeCache = chunks
+  return chunks
+}
+const searchKnowledge = (query) => {
+  const terms = [...knowledgeTokens(query)]
+  if (terms.length === 0) return { query, results: [] }
+  const scored = []
+  for (const chunk of loadKnowledge()) {
+    const haystack = (chunk.section + '\n' + chunk.text).toLowerCase()
+    let score = 0
+    for (const term of terms) {
+      if (haystack.includes(term)) score += term.length >= 2 ? 2 : 1
+    }
+    if (score > 0) scored.push({ ...chunk, score })
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return {
+    query,
+    results: scored.slice(0, 3).map((item) => ({
+      path: item.path,
+      section: item.section,
+      score: item.score,
+      text: item.text.slice(0, 600),
+    })),
+  }
+}
+
 // 生成应用自身的轻量可观测：traceId + 结构化日志 + 指标端点。
 const AI_METRICS = {
   requests: 0,
@@ -2839,6 +2914,20 @@ const AI_AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'search_knowledge',
+      description: '检索应用 knowledge 目录下的 Markdown/文本资料，返回最相关的 3 段。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索问题或关键词' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_current_time',
       description: '获取当前 UTC 时间（ISO 8601）。',
       parameters: { type: 'object', properties: {} },
@@ -2860,6 +2949,9 @@ const runAgentTool = async (name, rawArguments) => {
       filters: { keyword: String(args.keyword || '') },
     })
     return { tool: name, items: result.items || [] }
+  }
+  if (name === 'search_knowledge') {
+    return { tool: name, ...searchKnowledge(String(args.query || '')) }
   }
   if (name === 'get_current_time') {
     return { tool: name, now: new Date().toISOString() }
@@ -2988,6 +3080,184 @@ app.get('/api/v1/ai/metrics', (_request, response) => {
   response.json({ success: true, data: aiMetricsSnapshot() })
 })
 
+// POST /api/v1/ai/agent/stream：工具循环 + 最终答案 SSE。
+app.post('/api/v1/ai/agent/stream', asyncHandler(async (request, response) => {
+  const client = getOpenAIClient()
+  if (!client) return aiNotConfigured(response)
+  const rawMessages = Array.isArray(request.body?.messages)
+    ? request.body.messages
+    : []
+  if (rawMessages.length === 0 || rawMessages.length > 50) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 必须为 1~50 条',
+    })
+  }
+  const messages = rawMessages
+    .map((item) => ({
+      role: ['system', 'user', 'assistant'].includes(item?.role)
+        ? item.role
+        : 'user',
+      content: String(item?.content || '').slice(0, 8000),
+    }))
+    .filter((item) => item.content.trim())
+  if (messages.length === 0) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 不能为空',
+    })
+  }
+  response.status(200)
+  response.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  response.setHeader('Cache-Control', 'no-cache, no-transform')
+  response.setHeader('Connection', 'keep-alive')
+  const send = (payload) =>
+    response.write(`data: ${JSON.stringify(payload)}\n\n`)
+  const working = AI_SYSTEM_PROMPT
+    ? [{ role: 'system', content: AI_SYSTEM_PROMPT }, ...messages]
+    : [...messages]
+  const startedAt = Date.now()
+  const toolCalls = []
+  let usage = null
+  const agentSpan = startAiSpan('ai.agent.stream', request.headers, {
+    'ai.model': AI_MODEL,
+  })
+  try {
+    for (let round = 0; round < 4; round += 1) {
+      const stream = await createChatCompletion(client, {
+        model: AI_MODEL,
+        messages: working,
+        temperature: 0.3,
+        max_tokens: AI_MAX_TOKENS,
+        tools: AI_AGENT_TOOLS,
+        tool_choice: 'auto',
+        stream: true,
+        stream_options: { include_usage: true },
+      })
+      let content = ''
+      const toolAccum = []
+      for await (const chunk of stream) {
+        if (chunk.usage) usage = chunk.usage
+        const delta = chunk.choices?.[0]?.delta || {}
+        if (delta.content) {
+          content += delta.content
+          send({ type: 'token', delta: delta.content })
+        }
+        for (const item of delta.tool_calls || []) {
+          const index = Number(item.index || 0)
+          const current = toolAccum[index] || {
+            id: '',
+            name: '',
+            arguments: '',
+          }
+          if (item.id) current.id = item.id
+          if (item.function?.name) current.name += item.function.name
+          if (item.function?.arguments) {
+            current.arguments += item.function.arguments
+          }
+          toolAccum[index] = current
+        }
+      }
+      const pendingTools = toolAccum.filter((item) => item && item.name)
+      if (pendingTools.length === 0) {
+        request.aiUsage = usage || null
+        setSpanUsage(agentSpan, usage, {
+          'ai.tool_calls': toolCalls.length,
+          'ai.latency_ms': Date.now() - startedAt,
+        })
+        endSpan(agentSpan)
+        await persistAiTurn(lastUserMessage(messages), content)
+        send({
+          type: 'done',
+          content,
+          model: AI_MODEL,
+          usage,
+          toolCalls,
+          traceId: request.aiTraceId,
+          latencyMs: Date.now() - startedAt,
+        })
+        response.end()
+        return
+      }
+      const assistantMessage = {
+        role: 'assistant',
+        content: content || null,
+        tool_calls: pendingTools.map((item, index) => ({
+          id: item.id || `call_${round}_${index}`,
+          type: 'function',
+          function: {
+            name: item.name,
+            arguments: item.arguments || '{}',
+          },
+        })),
+      }
+      working.push(assistantMessage)
+      for (const call of assistantMessage.tool_calls) {
+        const toolName = call.function?.name || 'unknown'
+        send({ type: 'tool', name: toolName, status: 'running' })
+        const toolSpan = childSpan(agentSpan, `ai.tool.${toolName}`, {
+          'ai.tool': toolName,
+        })
+        let toolResult
+        try {
+          toolResult = await runAgentTool(
+            toolName,
+            call.function?.arguments,
+          )
+          if (Array.isArray(toolResult.items)) {
+            toolSpan.setAttribute('ai.tool.result_count', toolResult.items.length)
+          }
+        } finally {
+          endSpan(toolSpan)
+        }
+        toolCalls.push({ name: toolName, ...toolResult })
+        working.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify(toolResult),
+        })
+        send({
+          type: 'tool',
+          name: toolName,
+          status: 'done',
+          resultCount: Array.isArray(toolResult.items)
+            ? toolResult.items.length
+            : undefined,
+        })
+      }
+    }
+    request.aiToolCalls = toolCalls.map((item) => item.name)
+    setSpanUsage(agentSpan, usage, {
+      'ai.tool_calls': toolCalls.length,
+      'ai.latency_ms': Date.now() - startedAt,
+      'ai.exhausted': true,
+    })
+    endSpan(agentSpan)
+    send({
+      type: 'done',
+      content: '工具调用轮次已达上限，请缩小问题范围后重试。',
+      model: AI_MODEL,
+      usage,
+      toolCalls,
+      traceId: request.aiTraceId,
+      exhausted: true,
+    })
+    response.end()
+  } catch (error) {
+    endSpan(agentSpan, error)
+    console.error(
+      '[fullstack-api] AI agent stream failed',
+      error?.status || 'unknown',
+    )
+    send({
+      type: 'error',
+      code: 'AI_UPSTREAM_ERROR',
+      message: 'AI 服务暂时不可用，请稍后重试',
+    })
+    response.end()
+  }
+}))
+
 // GET /api/v1/ai/history：读取最近 20 轮对话（核心表 question/answer）。
 app.get('/api/v1/ai/history', asyncHandler(async (_request, response) => {
   const result = await listRecords({ page: 1, size: 20 })
@@ -3074,6 +3344,8 @@ def build_ai_support(
     upload_enabled = bool(upload and upload.get("enabled"))
     imports = (
         "import OpenAI from 'openai'\n"
+        "import { readdirSync, readFileSync, statSync } from 'node:fs'\n"
+        "import { join } from 'node:path'\n"
         "import { setupOtel, startAiSpan, setSpanUsage, endSpan, childSpan } "
         "from './otel.js'\n"
     )
@@ -3093,11 +3365,22 @@ def build_ai_support(
             "@opentelemetry/exporter-trace-otlp-proto": "^0.57.2",
             **({"multer": MULTER_VERSION} if not upload_enabled else {}),
         },
-        "files": {"server/otel.js": _AI_OTEL_MODULE},
+        "files": {
+            "server/otel.js": _AI_OTEL_MODULE,
+            "knowledge/README.md": (
+                "# 应用知识库\n\n"
+                "把企业 FAQ、产品手册等 Markdown / 文本文件放在本目录，"
+                "AI Agent 会通过 `search_knowledge` 工具检索并引用。\n\n"
+                "- 支持 `.md` / `.txt`，按标题切分；\n"
+                "- 可用 `AI_KNOWLEDGE_DIR` 覆盖目录；\n"
+                "- 修改后重启服务生效（进程内缓存）。\n"
+            ),
+        },
         "routes_registered": [
             ("POST", AI_CHAT_PATH, "ai.chat"),
             ("POST", AI_CHAT_STREAM_PATH, "ai.chat.stream"),
             ("POST", AI_AGENT_PATH, "ai.agent"),
+            ("POST", "/api/v1/ai/agent/stream", "ai.agent.stream"),
             ("GET", "/api/v1/ai/history", "ai.history"),
             ("GET", "/api/v1/ai/metrics", "ai.metrics"),
             ("POST", AI_ANALYZE_PATH, "ai.analyze"),

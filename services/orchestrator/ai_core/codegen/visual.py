@@ -1760,7 +1760,7 @@ const inputStyle = {
 
 export default function AiChatPanel({
   endpoint = '/api/v1/ai/chat/stream',
-  agentEndpoint = '/api/v1/ai/agent',
+  agentEndpoint = '/api/v1/ai/agent/stream',
   persistEndpoint = '',
 }) {
   const [messages, setMessages] = useState(INITIAL_MESSAGES)
@@ -1808,6 +1808,7 @@ export default function AiChatPanel({
   const sendWithTools = async (next, question) => {
     const trace = makeTraceContext()
     setLastTraceId(trace.traceId)
+    setMessages([...next, { role: 'assistant', content: '', pending: true }])
     const response = await fetch(agentEndpoint, {
       method: 'POST',
       headers: {
@@ -1818,14 +1819,95 @@ export default function AiChatPanel({
       body: JSON.stringify({ messages: next }),
     })
     setLastTraceId(response.headers.get('X-Trace-Id') || trace.traceId)
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`)
-    const payload = data.data || {}
-    setToolTrace(payload.toolCalls || [])
-    setMessages([
-      ...next,
-      { role: 'assistant', content: payload.content || '（空回复）' },
-    ])
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(data.message || `HTTP ${response.status}`)
+    }
+    if (!response.body || !response.body.getReader) {
+      const data = await response.json()
+      const payload = data.data || {}
+      setToolTrace(payload.toolCalls || [])
+      setMessages([
+        ...next,
+        { role: 'assistant', content: payload.content || '（空回复）' },
+      ])
+      return
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let content = ''
+    let finished = false
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let index = buffer.indexOf('\\n\\n')
+      while (index >= 0) {
+        const frame = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        const line = frame
+          .split('\\n')
+          .find((item) => item.startsWith('data: '))
+        if (line) {
+          const payload = JSON.parse(line.slice(6))
+          if (payload.type === 'token') {
+            content += payload.delta || ''
+            setMessages((previous) => {
+              const copy = [...previous]
+              const last = copy[copy.length - 1]
+              if (last && last.role === 'assistant' && last.pending) {
+                copy[copy.length - 1] = {
+                  ...last,
+                  content: last.content + (payload.delta || ''),
+                }
+              }
+              return copy
+            })
+          } else if (payload.type === 'tool') {
+            setToolTrace((previous) => {
+              const nextTools = previous.filter(
+                (item) => item.name !== payload.name,
+              )
+              nextTools.push({
+                name: payload.name,
+                status: payload.status,
+                resultCount: payload.resultCount,
+              })
+              return nextTools
+            })
+          } else if (payload.type === 'done') {
+            finished = true
+            content = payload.content || content
+            setMessages((previous) => {
+              const copy = [...previous]
+              const last = copy[copy.length - 1]
+              if (last && last.role === 'assistant') {
+                copy[copy.length - 1] = {
+                  ...last,
+                  content: payload.content || last.content,
+                  pending: false,
+                }
+              }
+              return copy
+            })
+          } else if (payload.type === 'error') {
+            throw new Error(payload.message || 'AI 服务错误')
+          }
+        }
+        index = buffer.indexOf('\\n\\n')
+      }
+    }
+    if (!finished) {
+      setMessages((previous) => {
+        const copy = [...previous]
+        const last = copy[copy.length - 1]
+        if (last && last.role === 'assistant') {
+          copy[copy.length - 1] = { ...last, pending: false }
+        }
+        return copy
+      })
+    }
   }
 
   const sendWithStream = async (next, question) => {
@@ -2154,7 +2236,7 @@ def _render_data_list_jsx() -> str:
     """通用集合列表组件：从契约 interaction 的端点拉取并渲染表格。"""
     return """import { useEffect, useState } from 'react'
 
-export default function DataList({ endpoint }) {
+export default function DataList({ endpoint, query = null }) {
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(Boolean(endpoint))
@@ -2167,10 +2249,22 @@ export default function DataList({ endpoint }) {
       setLoading(false)
       return () => { cancelled = true }
     }
+    const buildUrl = () => {
+      const params = new URLSearchParams()
+      Object.entries(query || {}).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+          params.set(key, String(value))
+        }
+      })
+      const suffix = params.toString()
+      return suffix
+        ? `${endpoint}${endpoint.includes('?') ? '&' : '?'}${suffix}`
+        : endpoint
+    }
     const load = async (attempt) => {
       setLoading(true)
       try {
-        const response = await fetch(endpoint)
+        const response = await fetch(buildUrl())
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const data = await response.json()
         if (cancelled) return
@@ -2694,6 +2788,17 @@ class _ReactCompiler:
                         fields = self.collection_fields.get(
                             endpoint, ["name", "description"]
                         )[:6]
+                        low_stock = any(
+                            word in str(title) for word in ("低库存", "预警")
+                        ) and {"stock", "threshold"}.issubset(
+                            {str(item).lower() for item in fields}
+                        )
+                        if low_stock:
+                            lines[-1] = (
+                                "      <DataList endpoint="
+                                + _js_string(endpoint)
+                                + " query={{lowStock:1}} />"
+                            )
                         relations = self.collection_relations.get(endpoint, [])
                         lines.append(
                             "      <QuickCreate endpoint="
@@ -2790,11 +2895,23 @@ class _ReactCompiler:
                 lines.append("    <>")
                 if root is not None:
                     lines.extend(self._render_node(root, 6))
+                page_title = pages[0][2] if pages else ""
                 for endpoint in endpoints[:2]:
                     lines.append(f"      <DataList endpoint={_js_string(endpoint)} />")
                     fields = self.collection_fields.get(
                         endpoint, ["name", "description"]
                     )[:6]
+                    low_stock = any(
+                        word in str(page_title) for word in ("低库存", "预警")
+                    ) and {"stock", "threshold"}.issubset(
+                        {str(item).lower() for item in fields}
+                    )
+                    if low_stock:
+                        lines[-1] = (
+                            "      <DataList endpoint="
+                            + _js_string(endpoint)
+                            + " query={{lowStock:1}} />"
+                        )
                     relations = self.collection_relations.get(endpoint, [])
                     lines.append(
                         "      <QuickCreate endpoint="

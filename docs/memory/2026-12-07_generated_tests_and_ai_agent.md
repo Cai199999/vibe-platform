@@ -252,3 +252,42 @@
 ### 验证
 
 - Python **1123**、BFF **73**、前端 **115 + build** 全通过。
+
+## 应用内 RAG / 低库存过滤 / Agent 流式（同日追加）
+
+### 应用内 RAG
+
+- 生成应用自动带 `knowledge/README.md`；Agent 新增
+  `search_knowledge` 工具：
+  - 扫描 `knowledge/**/*.md|txt`（`AI_KNOWLEDGE_DIR` 可覆盖）；
+  - 中文 bigram + 英文单词打分，返回 Top-3 片段；
+  - 进程内缓存，修改后重启生效。
+- 真实验证：写入公司售后政策后询问“普通商品退货期限”，
+  Agent 调用 `search_knowledge`（running/done），回答引用
+  `company-faq.md` 并给出 **15 天**，usage 763 tokens，2.4s。
+
+### 低库存过滤
+
+- 后端 list handler 支持 `?lowStock=1`：DDL 同时有 `stock` 与
+  `threshold` 时按 `stock <= threshold` 过滤（SQLite/ORM 双路径）。
+- Visual CodeGen：页面标题含“低库存/预警”且字段含
+  `stock`+`threshold` 时，自动给 DataList 加 `query={{lowStock:1}}`。
+- 真实 inventory 沙盒：创建 stock=2/threshold=10 与
+  stock=50/threshold=10 两条，`lowStock=1` 只返回第一条。
+- 边界：若模型没有生成“低库存”页/组件，摘要卡仍是静态占位。
+
+### Agent 流式
+
+- 新增 `POST /api/v1/ai/agent/stream`：
+  - 流式工具调用累积 → 执行工具（SSE `tool` running/done）→
+    最终答案 `token` 流 → `done` 带 usage/toolCalls/traceId；
+  - 最多 4 轮，超限返回 exhausted。
+- AiChatPanel“使用工具”切换到该端点，实时展示工具状态与回答。
+- 真实 RAG 调用即为该端点：SSE 中同时出现 token 与
+  `search_knowledge` 事件。
+- 生成测试 AI 端点清单新增 `agent/stream` 无 Key 503。
+
+### 验证
+
+- 全量 Python **1126** 通过。
+- 真实 inventory 与 AI Agent 生成各 **1/1 PASS**。

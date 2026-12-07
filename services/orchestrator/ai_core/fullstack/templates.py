@@ -243,6 +243,12 @@ function normalizeFilters(table, query = {}) {
       filters.keyword = String(raw)
       continue
     }
+    if (key === 'lowStock') {
+      if (String(raw) === '1' || String(raw).toLowerCase() === 'true') {
+        filters.lowStock = true
+      }
+      continue
+    }
     if (!model.columns.includes(key)) continue
     const meta = model.columnMeta[key] || {}
     const numeric = /INT|REAL|NUM|DEC|FLOAT|DOUBLE/i.test(meta.type || '')
@@ -270,6 +276,12 @@ function sqliteFilterClause(table, filters) {
       }
       continue
     }
+    if (key === 'lowStock') {
+      if (model.columns.includes('stock') && model.columns.includes('threshold')) {
+        clauses.push('"stock" <= "threshold"')
+      }
+      continue
+    }
     clauses.push(`"${key}" = ?`)
     params.push(value)
   }
@@ -282,10 +294,16 @@ function sqliteFilterClause(table, filters) {
 async function ormFilterWhere(table, filters) {
   const keys = Object.keys(filters)
   if (keys.length === 0) return {}
-  const { Op } = await import('sequelize')
+  const { Op, col } = await import('sequelize')
   const model = modelFor(table)
   const conditions = []
   for (const [key, value] of Object.entries(filters)) {
+    if (key === 'lowStock') {
+      if (model.columns.includes('stock') && model.columns.includes('threshold')) {
+        conditions.push({ stock: { [Op.lte]: col('threshold') } })
+      }
+      continue
+    }
     if (key === 'keyword') {
       const textColumns = model.columns.filter((column) => {
         const type = String((model.columnMeta[column] || {}).type || '')
@@ -2000,7 +2018,12 @@ test('AI history endpoint returns items', async () => {
 })
 
 test('AI endpoints are wired and fail closed without key', async () => {
-  const paths = ['/api/v1/ai/chat', '/api/v1/ai/chat/stream', '/api/v1/ai/agent']
+  const paths = [
+    '/api/v1/ai/chat',
+    '/api/v1/ai/chat/stream',
+    '/api/v1/ai/agent',
+    '/api/v1/ai/agent/stream',
+  ]
   for (const path of paths) {
     const route = (ROUTES.routes || []).find(
       (item) => item.method === 'POST' && item.path === path,

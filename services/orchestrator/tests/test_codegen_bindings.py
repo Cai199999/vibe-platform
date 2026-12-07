@@ -327,6 +327,37 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("attempt < 2", compiled.files["src/DataList.jsx"])
         self.assertIn("重试", compiled.files["src/DataList.jsx"])
 
+    def test_low_stock_page_uses_filtered_data_list(self) -> None:
+        page = VisualNode(
+            id="nd_root",
+            type="page",
+            name="低库存预警",
+            children=[VisualNode(id="nd_list", type="component", name="低库存列表")],
+        )
+        document = VisualDocument(
+            doc_id="vdoc_low_stock", title="低库存预警", root=page
+        )
+        frozen = freeze_visual_document(document)
+        enriched = apply_contract_interactions(
+            frozen,
+            [
+                {
+                    "component": "低库存列表",
+                    "event": "change",
+                    "apiRoute": "/api/v1/products",
+                    "logic": "加载低库存商品",
+                }
+            ],
+        )
+        compiled = compile_visual_document(
+            enriched,
+            include_interactions=True,
+            collection_endpoints=["/api/v1/products"],
+            collection_fields={"/api/v1/products": ["name", "stock", "threshold"]},
+        )
+        self.assertIn("query={{lowStock:1}}", compiled.files["src/App.jsx"])
+        self.assertIn("buildUrl", compiled.files["src/DataList.jsx"])
+
     def test_quick_create_relations_and_get_query_params(self) -> None:
         page = VisualNode(
             id="nd_root",
@@ -398,7 +429,8 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("import AiChatPanel from './AiChatPanel.jsx'", app)
         self.assertIn('<AiChatPanel persistEndpoint={"/api/v1/conversations"} />', app)
         self.assertIn("/api/v1/ai/chat/stream", panel)
-        self.assertIn("/api/v1/ai/agent", panel)
+        self.assertIn("/api/v1/ai/agent/stream", panel)
+        self.assertIn("payload.type === 'tool'", panel)
         self.assertIn("使用工具", panel)
         self.assertIn("X-Trace-Id", panel)
         self.assertIn("traceparent", panel)

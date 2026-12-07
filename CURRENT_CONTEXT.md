@@ -387,3 +387,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 ## 2026-12-07 · UI 文案确定性中文化
 - Visual CodeGen 增加 CamelCase 组件名 humanization（状态筛选 / 任务新增表单 / 发送 / 会话列表），中英混排只替换 ASCII 标识符，未知英文保持原样；输入 placeholder 同步（请输入title→请输入标题）。
 - 真实 todo 生成 UI 1/1，截图确认「任务状态统计 / 任务列表表格 / 状态筛选器 / 新建任务表单」；全量 Python **1125**。
+
+## 2026-12-07 · 应用内 RAG / 低库存过滤 / Agent 流式
+- 生成应用 `knowledge/**` + `search_knowledge` 工具（bigram 打分 Top-3）；真实回答退货期限 15 天，工具事件 running/done，763 tokens / 2.4s。
+- 后端 `?lowStock=1`（stock<=threshold，SQLite/ORM）；低库存/预警页自动给 DataList 加 query；真实两商品仅低库存命中。
+- `/api/v1/ai/agent/stream` SSE 工具循环 + token 流，面板“使用工具”切换；生成测试加 agent/stream 503。Python **1126**。
