@@ -77,6 +77,9 @@ class SpanStore:
             "prunedFiles": 0,
         }
         self._lock = threading.Lock()
+        # 按服务 / 租户+应用聚合，供平台 Admin 检测生成应用运行态。
+        self.by_service: dict[str, dict[str, Any]] = {}
+        self.by_app: dict[str, dict[str, Any]] = {}
         self.prune()
 
     # ------------------------------------------------------------
@@ -145,6 +148,85 @@ class SpanStore:
         self.prune()
 
     # ------------------------------------------------------------
+    # 聚合（供平台 Admin 查询）
+    # ------------------------------------------------------------
+    def _aggregate(self, record: dict[str, Any]) -> None:
+        resource = record.get("resource") or {}
+        service = str(
+            record.get("service") or resource.get("service.name") or "unknown"
+        )
+        tenant = str(resource.get("tenant.id") or "unknown")
+        app_id = str(resource.get("app.id") or service)
+        app_name = str(resource.get("app.name") or app_id)
+        try:
+            duration_ms = max(
+                0.0,
+                (int(record.get("endTimeUnixNano") or 0)
+                 - int(record.get("startTimeUnixNano") or 0))
+                / 1_000_000,
+            )
+        except (TypeError, ValueError):
+            duration_ms = 0.0
+        error = int((record.get("status") or {}).get("code") or 0) == 2
+        for table, key in (
+            (self.by_service, service),
+            (self.by_app, f"{tenant}|{app_id}"),
+        ):
+            group = table.setdefault(
+                key,
+                {
+                    "service": service,
+                    "tenantId": tenant,
+                    "appId": app_id,
+                    "appName": app_name,
+                    "spans": 0,
+                    "errors": 0,
+                    "totalDurationMs": 0.0,
+                    "maxDurationMs": 0.0,
+                    "lastTraceId": "",
+                    "lastSpanName": "",
+                },
+            )
+            group["spans"] += 1
+            group["errors"] += int(error)
+            group["totalDurationMs"] += duration_ms
+            group["maxDurationMs"] = max(group["maxDurationMs"], duration_ms)
+            group["lastTraceId"] = str(record.get("traceId") or "")
+            group["lastSpanName"] = str(record.get("name") or "")
+        # 组数量有界，避免恶意 service 名无限增长。
+        for table in (self.by_service, self.by_app):
+            while len(table) > 200:
+                table.pop(next(iter(table)))
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            services = {
+                key: {
+                    **value,
+                    "avgDurationMs": round(
+                        value["totalDurationMs"] / max(1, value["spans"]), 2
+                    ),
+                    "errorRate": round(
+                        value["errors"] / max(1, value["spans"]), 4
+                    ),
+                }
+                for key, value in self.by_service.items()
+            }
+            apps = {
+                key: {
+                    **value,
+                    "avgDurationMs": round(
+                        value["totalDurationMs"] / max(1, value["spans"]), 2
+                    ),
+                    "errorRate": round(
+                        value["errors"] / max(1, value["spans"]), 4
+                    ),
+                }
+                for key, value in self.by_app.items()
+            }
+        return {"services": services, "apps": apps}
+
+    # ------------------------------------------------------------
     # 写入
     # ------------------------------------------------------------
     def write(self, records: list[dict[str, Any]]) -> tuple[int, int]:
@@ -167,6 +249,8 @@ class SpanStore:
             self.stats["droppedTraces"] = int(self.stats.get("droppedTraces", 0)) + len(
                 dropped_traces
             )
+            for record in kept:
+                self._aggregate(record)
             if not kept:
                 return 0, dropped
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,6 +378,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
+        if self.path.startswith("/summary"):
+            body = json.dumps(self.store.summary(), ensure_ascii=False).encode(
+                "utf-8"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         body = json.dumps(
             {
                 **self.store.stats,

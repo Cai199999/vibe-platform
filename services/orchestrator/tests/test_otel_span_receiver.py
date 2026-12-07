@@ -124,6 +124,33 @@ class SpanStoreTest(unittest.TestCase):
             [f"{self.path.name}.1", f"{self.path.name}.2"],
         )
 
+    def test_summary_groups_by_service_and_tenant_app(self) -> None:
+        store = self._store()
+        base = {
+            "traceId": "0" * 31 + "1",
+            "service": "vibe-app",
+            "resource": {
+                "service.name": "vibe-app",
+                "tenant.id": "tenant_a",
+                "app.id": "proj_1",
+                "app.name": "ToDo",
+            },
+            "status": {"code": 2, "message": "boom"},
+            "startTimeUnixNano": 1_000_000_000,
+            "endTimeUnixNano": 1_120_000_000,
+            "name": "ai.chat",
+        }
+        store.write([base, {**base, "name": "ai.agent", "status": {"code": 0}}])
+
+        summary = store.summary()
+        app = summary["apps"]["tenant_a|proj_1"]
+        self.assertEqual(app["spans"], 2)
+        self.assertEqual(app["errors"], 1)
+        self.assertEqual(app["errorRate"], 0.5)
+        self.assertEqual(app["avgDurationMs"], 120.0)
+        self.assertEqual(app["lastSpanName"], "ai.agent")
+        self.assertIn("vibe-app", summary["services"])
+
     def test_write_creates_parent_directory(self) -> None:
         store = self._store()
         kept, dropped = store.write([_span("00000000000000000000000000000001")])

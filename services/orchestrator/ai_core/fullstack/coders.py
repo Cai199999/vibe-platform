@@ -2392,7 +2392,15 @@ export function setupOtel() {
   if (!endpoint || provider) return false
   try {
     provider = new NodeTracerProvider({
-      resource: new Resource({ 'service.name': SERVICE_NAME }),
+      resource: new Resource({
+        'service.name': SERVICE_NAME,
+        'tenant.id': process.env.VIBE_TENANT_ID || 'unknown',
+        'app.id':
+          process.env.VIBE_APP_ID ||
+          process.env.VIBE_PROJECT_ID ||
+          SERVICE_NAME,
+        'app.name': process.env.VIBE_APP_NAME || SERVICE_NAME,
+      }),
     })
     provider.addSpanProcessor(
       new BatchSpanProcessor(new OTLPTraceExporter({ url: endpoint })),
@@ -6020,6 +6028,11 @@ def generate_infra_bundle(contract: ArchitectContract) -> GeneratedBundle:
             "OPENAI_MAX_TOKENS=800\n"
             "AI_CONTEXT_MAX_CHARS=24000\n"
             "OPENAI_SYSTEM_PROMPT=\n"
+            "OTEL_EXPORTER_OTLP_ENDPOINT=\n"
+            "OTEL_SERVICE_NAME=vibe-generated-app\n"
+            "VIBE_TENANT_ID=\n"
+            "VIBE_APP_ID=\n"
+            "VIBE_APP_NAME=\n"
         )
         deploy_guide += (
             "\n## AI 能力\n\n"

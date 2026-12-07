@@ -203,3 +203,31 @@
 - 平台 Admin 对生成应用 span/metrics 的租户路由、采样与告警规则；
 - UI → 平台 BFF → 生成应用的单 trace（当前分别是平台链路与
   应用运行链路，已统一 W3C 格式和 Collector）。
+
+## 平台接管生成应用运行态（同日追加）
+
+- Collector 新增按 `service` 与 `tenant.id|app.id` 聚合：
+  spans / errors / errorRate / avg / max duration / lastTraceId /
+  lastSpanName；`GET /summary` 输出。
+- 生成应用 OTel resource 增加 `tenant.id`、`app.id`、`app.name`
+  （`VIBE_TENANT_ID` / `VIBE_APP_ID` / `VIBE_APP_NAME`）。
+- BFF：
+  - `GET /api/v1/admin/otel/apps` 只读代理 Collector `/summary`；
+  - `OtelAppAlertService` 每 60s 按 app 检查错误率，
+    超过阈值发布 `APP_ERROR_RATE_HIGH:<appId>` 告警，
+    带 lastTraceId / lastSpanName，复用现有告警台账/Webhook；
+  - 配置 `VIBE_OTEL_APP_ALERT_*`。
+- 真实验证：
+  - 生成应用以 `tenant_demo / proj_demo / DemoApp` 上报；
+  - Collector `/summary` 出现 `tenant_demo|proj_demo`，Admin API
+    同时列出 `unknown|python-ai`、`unknown|java-bff` 与该应用；
+  - BFF 新增 2 项告警测试。
+- 全量验证：Python **1123**、BFF **73** 通过。
+
+### 边界
+
+- Collector 聚合是**进程内**统计，重启归零；JSONL 仍保留历史 span，
+  但 `/summary` 不重建历史。
+- 平台 UI 尚未展示该面板；告警检查默认 60s。
+- UI → 平台 BFF → 生成应用仍是两条 trace；下一步需要预览入口
+  透传 traceparent。

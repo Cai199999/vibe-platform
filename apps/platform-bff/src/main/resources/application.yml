@@ -31,6 +31,13 @@ vibe:
     # 容器以非 root 运行，/app 只读；默认写 /tmp，长期留存请挂卷并覆盖。
     log-path: ${VIBE_ALERT_LOG:/tmp/vibe-alerts/bff-alerts.jsonl}
     webhook-timeout-ms: ${VIBE_ALERT_WEBHOOK_TIMEOUT_MS:2000}
+  # 生成应用运行态：读取 Collector /summary，按 tenant+app 检测错误率。
+  otel:
+    collector-url: ${VIBE_OTEL_COLLECTOR_URL:http://otel-collector:4318}
+    app-alert-enabled: ${VIBE_OTEL_APP_ALERT_ENABLED:true}
+    app-alert-interval-ms: ${VIBE_OTEL_APP_ALERT_INTERVAL_MS:60000}
+    app-alert-error-rate-threshold: ${VIBE_OTEL_APP_ALERT_ERROR_RATE_THRESHOLD:0.2}
+    app-alert-min-spans: ${VIBE_OTEL_APP_ALERT_MIN_SPANS:5}
   # Run / 审批归档保留策略：默认每日 03:30 清理过期数据。
   retention:
     enabled: ${VIBE_RETENTION_ENABLED:true}
