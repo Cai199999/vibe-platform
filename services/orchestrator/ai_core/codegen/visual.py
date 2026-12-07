@@ -249,6 +249,151 @@ class VisualCompileResult:
     repaired: bool = False
 
 
+_UI_LABEL_TOKENS = {
+    "status": "状态",
+    "task": "任务",
+    "tasks": "任务",
+    "create": "新增",
+    "new": "新增",
+    "form": "表单",
+    "table": "列表",
+    "list": "列表",
+    "input": "输入",
+    "send": "发送",
+    "clear": "清空",
+    "message": "消息",
+    "messages": "消息",
+    "conversation": "会话",
+    "conversations": "会话",
+    "button": "按钮",
+    "search": "搜索",
+    "filter": "筛选",
+    "customer": "客户",
+    "customers": "客户",
+    "product": "商品",
+    "products": "商品",
+    "order": "订单",
+    "orders": "订单",
+    "expense": "报销",
+    "expenses": "报销",
+    "approval": "审批",
+    "approvals": "审批",
+    "inventory": "库存",
+    "stock": "库存",
+    "movement": "流水",
+    "movements": "流水",
+    "low": "低",
+    "total": "总数",
+    "metric": "指标",
+    "card": "卡片",
+    "detail": "详情",
+    "title": "标题",
+    "content": "内容",
+    "tag": "标签",
+    "amount": "金额",
+    "applicant": "申请人",
+    "dashboard": "概览",
+    "summary": "概览",
+    "quick": "快捷",
+    "action": "操作",
+    "delete": "删除",
+    "update": "更新",
+    "edit": "编辑",
+    "save": "保存",
+    "submit": "提交",
+    "login": "登录",
+    "logout": "登出",
+    "register": "注册",
+    "nav": "导航",
+    "header": "导航",
+    "sidebar": "侧栏",
+    "record": "记录",
+    "records": "记录",
+    "agent": "助手",
+    "chat": "对话",
+    "history": "历史",
+    "time": "时间",
+    "date": "日期",
+    "price": "价格",
+    "quantity": "数量",
+    "name": "名称",
+    "user": "用户",
+    "users": "用户",
+    "post": "文章",
+    "posts": "文章",
+    "blog": "博客",
+    "shipment": "运单",
+    "course": "课程",
+    "appointment": "预约",
+    "patient": "患者",
+    "reviewer": "审批人",
+    "decision": "决定",
+    "comment": "意见",
+    "priority": "优先级",
+    "due": "截止",
+    "keyword": "关键词",
+    "category": "分类",
+    "capacity": "容量",
+    "enrolled": "已报名",
+    "doctor": "医生",
+    "department": "科室",
+    "scheduled": "预约",
+    "location": "地点",
+    "origin": "起点",
+    "destination": "终点",
+    "tracking": "运单",
+    "sku": "编号",
+    "email": "邮箱",
+    "phone": "电话",
+    "address": "地址",
+    "password": "密码",
+    "username": "用户名",
+}
+_UI_LABEL_SUFFIXES = {
+    "form",
+    "table",
+    "list",
+    "input",
+    "filter",
+    "button",
+    "card",
+    "panel",
+    "modal",
+    "dialog",
+}
+
+
+def _humanize_ui_text(value: Any) -> str:
+    """把 CamelCase 组件名转成用户文案；无法安全翻译时原样返回。"""
+    text = str(value or "").strip()
+    if not text:
+        return text
+    if re.search(r"[一-鿿]", text):
+        # 中英混排：只替换其中的 ASCII 标识符（如“提交MessageInput”）。
+        return re.sub(
+            r"[A-Za-z][A-Za-z0-9]*",
+            lambda match: _humanize_ui_text(match.group(0)),
+            text,
+        )
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", text):
+        return text
+    tokens = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)
+    if len(tokens) < 2:
+        return _UI_LABEL_TOKENS.get(text.lower(), text)
+    lowered = [token.lower() for token in tokens]
+    translated = [_UI_LABEL_TOKENS.get(token) for token in lowered]
+    if not any(translated):
+        return text
+    if not (all(translated) or lowered[-1] in _UI_LABEL_SUFFIXES):
+        return text
+    parts = [item for item in translated if item]
+    if lowered[-1] == "button":
+        parts = parts[:-1]
+        if not parts:
+            return "按钮"
+    return "".join(parts) or text
+
+
 def _js_string(value: Any) -> str:
     """JSON 字符串即合法 JS 字符串；额外转义 JS 行分隔符。"""
     raw = json.dumps(str(value), ensure_ascii=False)
@@ -2424,7 +2569,7 @@ class _ReactCompiler:
             input_type = str(node.props.get("type") or "text").lower()
             if input_type not in _INPUT_TYPES:
                 input_type = "text"
-            placeholder = str(node.props.get("placeholder") or "")
+            placeholder = _humanize_ui_text(str(node.props.get("placeholder") or ""))
             value = node.props.get("defaultValue", node.props.get("value", ""))
             extra = [
                 f"type={_js_string(input_type)}",
@@ -2472,6 +2617,7 @@ class _ReactCompiler:
 
         if node.type in {"text", "button"}:
             text = node.props.get("text") or node.props.get("label") or node.name or ""
+            text = _humanize_ui_text(text)
             if node.type == "button":
                 text = text or "按钮"
             return [

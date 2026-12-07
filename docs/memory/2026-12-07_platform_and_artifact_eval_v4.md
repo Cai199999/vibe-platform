@@ -113,3 +113,19 @@ AI 质量实测（真实 DeepSeek）：
 - AdminPage 新增「生成应用运行态」面板：应用/租户、spans、错误率、
   平均/最大延迟、最近 traceId 与 span。
 - 前端 **115 + build**、Python **1124** 通过。
+
+## 后续复验：UI 文案 humanization
+
+- Visual CodeGen 对 CamelCase 组件名做确定性中文化：
+  - `StatusFilter → 状态筛选`、`TaskCreateForm → 任务新增表单`、
+    `SendButton → 发送`、`ConversationList → 会话列表`；
+  - 中英混排（`提交MessageInput → 提交消息输入`）只替换 ASCII 标识符；
+  - 未知英文（如 `VibeStudio`）保持原样，避免误伤品牌名。
+- 输入框 placeholder 同样处理：`请输入title → 请输入标题`、
+  `请输入keyword → 请输入关键词`。
+- 真实 todo 生成（UI 验收 1/1）截图确认文案：
+  「任务状态统计」「任务列表表格」「状态筛选器」「新建任务表单」
+  「提交新建任务表单」。
+- 全量 Python **1125** 通过。
+- 说明：该修复发生在完整 9 任务回归之后，回归产物里的旧文案
+  不代表最新生成器。

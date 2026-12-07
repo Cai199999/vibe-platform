@@ -383,3 +383,7 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 新业务产物复验：空 POST 全部 422、status 过滤生效、inventory 生成 products→movements 关联；业务产物重评均值约 **76**（旧 73）；库存空白指标卡/静态低库存与 UI 技术名仍在。
 - Collector 启动回放 JSONL，/summary 重启不归零；AdminPage 新增生成应用运行态面板（span/错误率/延迟/最近 trace）。
 - 六目标 G1 调整 86→**89**，综合仍 **90**。Python **1124**、前端 115 + build。
+
+## 2026-12-07 · UI 文案确定性中文化
+- Visual CodeGen 增加 CamelCase 组件名 humanization（状态筛选 / 任务新增表单 / 发送 / 会话列表），中英混排只替换 ASCII 标识符，未知英文保持原样；输入 placeholder 同步（请输入title→请输入标题）。
+- 真实 todo 生成 UI 1/1，截图确认「任务状态统计 / 任务列表表格 / 状态筛选器 / 新建任务表单」；全量 Python **1125**。

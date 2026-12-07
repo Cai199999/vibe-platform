@@ -9,7 +9,7 @@ from ai_core.codegen.bindings import apply_contract_interactions
 from ai_core.architect.llm import ContractDraft, _with_stack_guard
 from ai_core.codegen.stack_capabilities import get_stack_capabilities
 from ai_core.codegen.stack_dependencies import resolve_stack_dependencies
-from ai_core.codegen.visual import compile_visual_document
+from ai_core.codegen.visual import _humanize_ui_text, compile_visual_document
 from ai_core.codegen.visual_extensions import (
     extension_dependencies,
     load_visual_extensions,
@@ -54,6 +54,17 @@ INTERACTIONS = [
 
 
 class ContractBindingTests(unittest.TestCase):
+    def test_component_names_are_humanized(self) -> None:
+        self.assertEqual(_humanize_ui_text("StatusFilter"), "状态筛选")
+        self.assertEqual(_humanize_ui_text("TaskCreateForm"), "任务新增表单")
+        self.assertEqual(_humanize_ui_text("SendButton"), "发送")
+        self.assertEqual(_humanize_ui_text("ConversationList"), "会话列表")
+        self.assertEqual(_humanize_ui_text("提交MessageInput"), "提交消息输入")
+        self.assertEqual(_humanize_ui_text("请输入title"), "请输入标题")
+        self.assertEqual(_humanize_ui_text("请输入keyword"), "请输入关键词")
+        self.assertEqual(_humanize_ui_text("客户列表"), "客户列表")
+        self.assertEqual(_humanize_ui_text("VibeStudio"), "VibeStudio")
+
     def test_maps_interactions_to_nodes_and_methods(self) -> None:
         document = _document()
         enriched = apply_contract_interactions(document, INTERACTIONS)
