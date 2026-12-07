@@ -371,3 +371,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - BFF `GET /api/v1/otel/preview-trace` 生成 `preview.open` span 并返回 traceparent；ScaledPreview 把它追加到 iframe URL；AiChatPanel 从 URL 读取并沿用同一 traceId。
 - 实测同一 trace `1db594fa…` 同时包含 BFF `preview.open` 与生成应用 `ai.chat`；结合已有 Collector tenant/app 聚合与按应用告警，形成平台→应用→模型/工具的完整可追踪链路。
 - 验证：Python 1123、BFF 73、前端 115 + build。
+
+## 2026-12-07 · 平台与产物评估 v4
+- CI PASS：Python **1123**、前端 **115 + build**、BFF **73**、Eval gate OK；平台自评 **99.0 A**（production_readiness 90，仅云部署未过）。
+- 六目标 v4：G1 86 / G2 85 / G3 88 / G4 89 / G5 95 / G6 94，综合 **90**（v3 89）；G5 关键为 BFF preview.open → 生成应用 ai.chat/ai.agent/ai.tool 同 trace + tenant/app 聚合告警。
+- 产物：4 个旧业务应用平均 **73/C**（未重新生成，旧缺陷仍在）；最新 AI Agent **87**（优化 85/评测 78/交互 90/可观测 94），真实 AI 评测 **7/7**、P50 875ms / P95 2578ms / 1297 tokens。
+- 外部/剩余：人工接受率、真实 IdP、云部署；完整 9 任务真实回归；企业语料 RAG；Collector 聚合重启归零；旧产物需重生成。详见 `docs/memory/2026-12-07_platform_and_artifact_eval_v4.md`。
