@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from ai_core.fullstack.coders import _AI_BACKEND_MIDDLEWARE, _AI_BACKEND_ROUTES
+from ai_core.fullstack.coders import (
+    _AI_BACKEND_MIDDLEWARE,
+    _AI_BACKEND_ROUTES,
+    _AI_OTEL_MODULE,
+)
 from ai_core.fullstack.templates import (
     EXPRESS_SERVER_TEMPLATE,
     GENERATED_API_TEST_TEMPLATE,
@@ -70,6 +74,18 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("event: 'ai.request'", _AI_BACKEND_MIDDLEWARE)
         self.assertIn("AI_METRICS", _AI_BACKEND_MIDDLEWARE)
         self.assertIn("被压缩的更早对话摘要", _AI_BACKEND_ROUTES)
+        self.assertIn("NodeTracerProvider", _AI_OTEL_MODULE)
+        self.assertIn("BatchSpanProcessor", _AI_OTEL_MODULE)
+        self.assertIn("new Resource", _AI_OTEL_MODULE)
+        self.assertIn("OTLPTraceExporter", _AI_OTEL_MODULE)
+        self.assertIn("exporter-trace-otlp-proto", _AI_OTEL_MODULE)
+        self.assertIn("startAiSpan", _AI_OTEL_MODULE)
+        self.assertIn("propagation.extract", _AI_OTEL_MODULE)
+        self.assertIn("setupOtel()", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("startAiSpan('ai.chat'", _AI_BACKEND_ROUTES)
+        self.assertIn("startAiSpan('ai.chat.stream'", _AI_BACKEND_ROUTES)
+        self.assertIn("startAiSpan('ai.agent'", _AI_BACKEND_ROUTES)
+        self.assertIn("childSpan(agentSpan, `ai.tool.", _AI_BACKEND_ROUTES)
 
     def test_validation_error_returns_422_envelope(self) -> None:
         self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)

@@ -390,6 +390,7 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("/api/v1/ai/agent", panel)
         self.assertIn("使用工具", panel)
         self.assertIn("X-Trace-Id", panel)
+        self.assertIn("traceparent", panel)
         self.assertIn("traceId", panel)
         self.assertIn("payload.items", panel)
         self.assertIn("messages", panel)

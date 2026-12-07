@@ -2376,6 +2376,78 @@ AI_AGENT_PATH = "/api/v1/ai/agent"
 AI_ANALYZE_PATH = "/api/v1/ai/analyze"
 OPENAI_VERSION = "^4.104.0"
 
+_AI_OTEL_MODULE = r"""// 生成应用自带的轻量 OTel：只在设置 OTEL_EXPORTER_OTLP_ENDPOINT 时启用。
+// 手动语义 span（ai.chat / ai.chat.stream / ai.tool.*），不引入自动埋点。
+import { context, propagation, SpanStatusCode, trace } from '@opentelemetry/api'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+import { Resource } from '@opentelemetry/resources'
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node'
+
+let provider = null
+const SERVICE_NAME = process.env.OTEL_SERVICE_NAME || 'vibe-generated-app'
+
+export function setupOtel() {
+  const endpoint = String(process.env.OTEL_EXPORTER_OTLP_ENDPOINT || '').trim()
+  if (!endpoint || provider) return false
+  try {
+    provider = new NodeTracerProvider({
+      resource: new Resource({ 'service.name': SERVICE_NAME }),
+    })
+    provider.addSpanProcessor(
+      new BatchSpanProcessor(new OTLPTraceExporter({ url: endpoint })),
+    )
+    provider.register()
+    console.log(`[otel] tracing enabled -> ${endpoint}`)
+    return true
+  } catch (error) {
+    console.warn('[otel] tracing disabled:', error?.message || error)
+    provider = null
+    return false
+  }
+}
+
+const tracer = () => trace.getTracer('vibe-generated-app')
+
+export function startAiSpan(name, headers, attributes = {}) {
+  const parent = propagation.extract(context.active(), headers || {})
+  return tracer().startSpan(name, { attributes }, parent)
+}
+
+export function setSpanUsage(span, usage, extra = {}) {
+  if (!span || !usage) return
+  span.setAttributes({
+    'ai.prompt_tokens': Number(usage.prompt_tokens || 0),
+    'ai.completion_tokens': Number(usage.completion_tokens || 0),
+    'ai.total_tokens': Number(usage.total_tokens || 0),
+    ...extra,
+  })
+}
+
+export function endSpan(span, error = null) {
+  if (!span) return
+  if (error) {
+    span.recordException(error)
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: String(error?.message || error),
+    })
+  } else {
+    span.setStatus({ code: SpanStatusCode.OK })
+  }
+  span.end()
+}
+
+export function childSpan(parent, name, attributes = {}) {
+  if (!parent) return startAiSpan(name, {}, attributes)
+  return tracer().startSpan(
+    name,
+    { attributes },
+    trace.setSpan(context.active(), parent),
+  )
+}
+"""
+
 _AI_BACKEND_MIDDLEWARE = r"""// AI-Native：OpenAI SDK 真实调用。密钥只从环境变量读取，
 // 缺失时返回 503，绝不生成伪造的模型结果。
 const AI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini'
@@ -2394,6 +2466,7 @@ const getOpenAIClient = () => {
   }
   return openaiClient
 }
+setupOtel()
 const aiNotConfigured = (response) =>
   response.status(503).json({
     code: 'AI_NOT_CONFIGURED',
@@ -2584,6 +2657,10 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
     })
   }
   const startedAt = Date.now()
+  const span = startAiSpan('ai.chat', request.headers, {
+    'ai.model': AI_MODEL,
+    'ai.context_messages': contextMessages.length,
+  })
   try {
     const completion = await createChatCompletion(client, {
       model: AI_MODEL,
@@ -2593,6 +2670,10 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
     })
     const content = completion.choices?.[0]?.message?.content || ''
     request.aiUsage = completion.usage || null
+    setSpanUsage(span, completion.usage, {
+      'ai.latency_ms': Date.now() - startedAt,
+    })
+    endSpan(span)
     await persistAiTurn(lastUserMessage(messages), content)
     response.json({
       success: true,
@@ -2606,6 +2687,7 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
       },
     })
   } catch (error) {
+    endSpan(span, error)
     console.error('[fullstack-api] AI chat failed', error?.status || 'unknown')
     response.status(502).json({
       code: 'AI_UPSTREAM_ERROR',
@@ -2676,6 +2758,10 @@ app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
   const send = (payload) =>
     response.write(`data: ${JSON.stringify(payload)}\n\n`)
   const startedAt = Date.now()
+  const span = startAiSpan('ai.chat.stream', request.headers, {
+    'ai.model': AI_MODEL,
+    'ai.context_messages': contextMessages.length,
+  })
   try {
     const stream = await createChatCompletion(client, {
       model: AI_MODEL,
@@ -2696,6 +2782,10 @@ app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
       if (chunk.usage) usage = chunk.usage
     }
     request.aiUsage = usage || null
+    setSpanUsage(span, usage, {
+      'ai.latency_ms': Date.now() - startedAt,
+    })
+    endSpan(span)
     await persistAiTurn(lastUserMessage(messages), content)
     send({
       type: 'done',
@@ -2708,6 +2798,7 @@ app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
     })
     response.end()
   } catch (error) {
+    endSpan(span, error)
     console.error(
       '[fullstack-api] AI chat stream failed',
       error?.status || 'unknown',
@@ -2800,6 +2891,9 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
   const startedAt = Date.now()
   const toolCalls = []
   let usage = null
+  const agentSpan = startAiSpan('ai.agent', request.headers, {
+    'ai.model': AI_MODEL,
+  })
   try {
     for (let round = 0; round < 4; round += 1) {
       const completion = await createChatCompletion(client, {
@@ -2816,6 +2910,11 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
         const content = message.content || ''
         request.aiUsage = usage || null
         request.aiToolCalls = toolCalls.map((item) => item.name)
+        setSpanUsage(agentSpan, usage, {
+          'ai.tool_calls': toolCalls.length,
+          'ai.latency_ms': Date.now() - startedAt,
+        })
+        endSpan(agentSpan)
         await persistAiTurn(lastUserMessage(messages), content)
         return response.json({
           success: true,
@@ -2831,10 +2930,22 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
       }
       working.push(message)
       for (const call of message.tool_calls) {
-        const toolResult = await runAgentTool(
-          call.function?.name,
-          call.function?.arguments,
-        )
+        const toolName = call.function?.name || 'unknown'
+        const toolSpan = childSpan(agentSpan, `ai.tool.${toolName}`, {
+          'ai.tool': toolName,
+        })
+        let toolResult
+        try {
+          toolResult = await runAgentTool(
+            call.function?.name,
+            call.function?.arguments,
+          )
+          if (Array.isArray(toolResult.items)) {
+            toolSpan.setAttribute('ai.tool.result_count', toolResult.items.length)
+          }
+        } finally {
+          endSpan(toolSpan)
+        }
         toolCalls.push({ name: call.function?.name, ...toolResult })
         working.push({
           role: 'tool',
@@ -2855,6 +2966,7 @@ app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
       },
     })
   } catch (error) {
+    endSpan(agentSpan, error)
     console.error('[fullstack-api] AI agent failed', error?.status || 'unknown')
     response.status(502).json({
       code: 'AI_UPSTREAM_ERROR',
@@ -2952,7 +3064,11 @@ def build_ai_support(
             "routes_registered": [],
         }
     upload_enabled = bool(upload and upload.get("enabled"))
-    imports = "import OpenAI from 'openai'\n"
+    imports = (
+        "import OpenAI from 'openai'\n"
+        "import { setupOtel, startAiSpan, setSpanUsage, endSpan, childSpan } "
+        "from './otel.js'\n"
+    )
     if not upload_enabled:
         imports += "import multer from 'multer'\n"
     return {
@@ -2962,8 +3078,14 @@ def build_ai_support(
         "routes": _AI_BACKEND_ROUTES,
         "dependencies": {
             "openai": OPENAI_VERSION,
+            "@opentelemetry/api": "^1.9.0",
+            "@opentelemetry/sdk-trace-base": "^1.30.1",
+            "@opentelemetry/sdk-trace-node": "^1.30.1",
+            "@opentelemetry/resources": "^1.30.1",
+            "@opentelemetry/exporter-trace-otlp-proto": "^0.57.2",
             **({"multer": MULTER_VERSION} if not upload_enabled else {}),
         },
+        "files": {"server/otel.js": _AI_OTEL_MODULE},
         "routes_registered": [
             ("POST", AI_CHAT_PATH, "ai.chat"),
             ("POST", AI_CHAT_STREAM_PATH, "ai.chat.stream"),
@@ -3666,6 +3788,7 @@ def generate_backend_bundle(
         "server/README.md": readme,
         # 生成工程自带 HTTP 自动测试：BuildVerifier 会执行 npm test。
         "tests/api.test.mjs": GENERATED_API_TEST_TEMPLATE,
+        **ai.get("files", {}),
         **security["files"],
         **auth_files,
         # 前后端联调的唯一事实来源：BuildVerifier / 前端生成都读取该清单，

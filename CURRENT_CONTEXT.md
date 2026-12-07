@@ -356,3 +356,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 生成应用 AI 路由新增 `X-Trace-Id`（响应头/body 回显）、结构化 `ai.request` 日志（latency/token/toolCalls）与 `GET /api/v1/ai/metrics`；面板每次请求带 traceId，失败显示。
 - 真实：trace `trc_ai_e2e_1` 回显；metrics 0→57 tokens、p95 888ms；历史回灌修复；`ai_agent_eval` 增多轮记忆，**7/7 PASS**，P50 1013ms / P95 2101ms / 1169 tokens。
 - 平台链路 OTel drill 10 span（BFF→Python→sandbox）通过；边界：生成应用是应用内 trace/日志/指标，未接平台 Collector/告警，模型/工具无独立 span。
+
+## 2026-12-07 · 生成应用 OTel 语义 Span
+- 生成应用 `server/otel.js`：手动 NodeTracerProvider + OTLP/proto，仅配置 endpoint 时启用；从 `traceparent` 提取父上下文，产出 `ai.chat` / `ai.chat.stream` / `ai.agent` / `ai.tool.*` span（tokens/latency/tool_calls）。
+- Collector 修复 chunked OTLP body 读取；真实验证同一 trace `e1b2c3d4…` 收到 ai.chat(42 tokens)、ai.tool.get_current_time、ai.agent(430 tokens/1 tool)。
+- 面板每个请求生成 traceId + traceparent 并显示；平台 BFF→Python→sandbox 仍为 10 span。未做平台 Admin 对应用 span 的租户路由/告警，也未统一 UI→BFF→应用单 trace。

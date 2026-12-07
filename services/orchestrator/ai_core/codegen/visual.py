@@ -1382,6 +1382,22 @@ const overlayStyle = {
   justifyContent: 'center',
   zIndex: 60,
 }
+const randomHex = (length) => {
+  const bytes = new Uint8Array(length / 2)
+  globalThis.crypto?.getRandomValues?.(bytes)
+  return Array.from(bytes, (item) =>
+    item.toString(16).padStart(2, '0'),
+  ).join('')
+}
+const makeTraceContext = () => {
+  const traceId = randomHex(32)
+  const spanId = randomHex(16)
+  return {
+    traceId,
+    traceparent: `00-${traceId}-${spanId}-01`,
+  }
+}
+
 const panelStyle = {
   width: 'min(480px, 92vw)',
   maxHeight: '86vh',
@@ -1636,19 +1652,18 @@ export default function AiChatPanel({
   }, [historyUrl])
 
   const sendWithTools = async (next, question) => {
-    const traceId =
-      globalThis.crypto?.randomUUID?.() ||
-      `ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    setLastTraceId(traceId)
+    const trace = makeTraceContext()
+    setLastTraceId(trace.traceId)
     const response = await fetch(agentEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Trace-Id': traceId,
+        'X-Trace-Id': trace.traceId,
+        traceparent: trace.traceparent,
       },
       body: JSON.stringify({ messages: next }),
     })
-    setLastTraceId(response.headers.get('X-Trace-Id') || traceId)
+    setLastTraceId(response.headers.get('X-Trace-Id') || trace.traceId)
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`)
     const payload = data.data || {}
@@ -1661,19 +1676,18 @@ export default function AiChatPanel({
 
   const sendWithStream = async (next, question) => {
     setMessages([...next, { role: 'assistant', content: '', pending: true }])
-    const traceId =
-      globalThis.crypto?.randomUUID?.() ||
-      `ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    setLastTraceId(traceId)
+    const trace = makeTraceContext()
+    setLastTraceId(trace.traceId)
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Trace-Id': traceId,
+        'X-Trace-Id': trace.traceId,
+        traceparent: trace.traceparent,
       },
       body: JSON.stringify({ messages: next }),
     })
-    setLastTraceId(response.headers.get('X-Trace-Id') || traceId)
+    setLastTraceId(response.headers.get('X-Trace-Id') || trace.traceId)
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
       throw new Error(data.message || `HTTP ${response.status}`)

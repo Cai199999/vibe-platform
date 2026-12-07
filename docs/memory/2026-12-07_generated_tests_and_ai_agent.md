@@ -166,3 +166,40 @@
 
 - `ai_agent_eval.mjs` 增加多轮记忆用例；真实评测 **7/7 PASS**，
   P50 **1013ms** / P95 **2101ms**，1169 tokens，2 个工具用例。
+
+## 端到端 OTel：生成应用语义 Span（同日追加）
+
+### 生成应用侧
+
+- `server/otel.js`：手动 `NodeTracerProvider` + `BatchSpanProcessor` +
+  OTLP/protobuf exporter；仅当 `OTEL_EXPORTER_OTLP_ENDPOINT` 设置时启用。
+- 从 W3C `traceparent` 提取父上下文；span：
+  - `ai.chat` / `ai.chat.stream`：model、contextMessages、tokens、latency；
+  - `ai.agent`：model、tool_calls、tokens、latency；
+  - `ai.tool.<name>`：tool、result_count，作为 agent span 子节点。
+- AiChatPanel 每次请求生成 32 位 traceId + `traceparent`，与
+  `X-Trace-Id` 同步；失败时展示 traceId。
+- 依赖：`@opentelemetry/api`、`sdk-trace-node/base`、`resources`、
+  `exporter-trace-otlp-proto`。
+
+### Collector 修复
+
+- OTLP 导出器使用 `Transfer-Encoding: chunked`；原接收器只读
+  `Content-Length`，导致 body 为空、span 丢失。现已支持 chunked 解码，
+  并记录 decode 失败与 body 字节数。
+
+### 真实验证
+
+- 生成应用以 `OTEL_SERVICE_NAME=vibe-ai-agent-final` 上报；
+- 使用同一 `traceparent`（traceId `e1b2c3d4…f94`）调用 chat 与 agent；
+- Collector 收到同一 trace 的：
+  - `ai.chat`：deepseek-chat，42 tokens，latency 867ms；
+  - `ai.tool.get_current_time`；
+  - `ai.agent`：430 tokens，tool_calls=1，latency 1539ms。
+- 平台自身 drill 仍为 10 span（BFF→Python→sandbox）。
+
+### 仍需补齐
+
+- 平台 Admin 对生成应用 span/metrics 的租户路由、采样与告警规则；
+- UI → 平台 BFF → 生成应用的单 trace（当前分别是平台链路与
+  应用运行链路，已统一 W3C 格式和 Collector）。

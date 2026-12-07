@@ -250,13 +250,33 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/v1/traces"):
             self.send_error(404)
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        payload = self.rfile.read(length)
+        length_header = self.headers.get("Content-Length")
+        transfer_encoding = str(self.headers.get("Transfer-Encoding") or "").lower()
+        if length_header is not None:
+            payload = self.rfile.read(int(length_header or 0))
+        elif "chunked" in transfer_encoding:
+            chunks: list[bytes] = []
+            while True:
+                size_line = self.rfile.readline().strip()
+                size = int(size_line.split(b";")[0] or b"0", 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)
+            payload = b"".join(chunks)
+        else:
+            payload = b""
         if self.headers.get("Content-Encoding") == "gzip":
             payload = gzip.decompress(payload)
         try:
             records = _decode(payload)
         except Exception as exc:  # noqa: BLE001 - 返回 OTLP 错误但不崩溃
+            print(
+                f"[otel-receiver] decode failed bytes={len(payload)} "
+                f"contentType={self.headers.get('Content-Type')} error={exc}",
+                flush=True,
+            )
             self.send_response(400)
             self.end_headers()
             self.wfile.write(str(exc).encode("utf-8"))
@@ -264,8 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         kept, dropped = self.store.write(records)
         print(
             f"[otel-receiver] received {len(records)} spans kept={kept} "
-            f"dropped={dropped} total={self.store.stats['spans']} "
-            f"-> {self.store.path}",
+            f"dropped={dropped} bytes={len(payload)} "
+            f"total={self.store.stats['spans']} -> {self.store.path}",
             flush=True,
         )
         self.send_response(200)
