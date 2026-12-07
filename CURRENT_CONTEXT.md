@@ -324,3 +324,10 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 真实 DeepSeek 全栈生成 4 任务（todo / crm / inventory / expense）**4/4 PASS**、UI 自动验收 4/4，P50/P95 **246.1s / 250.5s**，Architect 成本 **¥0.313802**（全栈 CodeGen 成本未单独计量；账户余额实际减少约 ¥1.97）。
 - 产物包 `reports/generated/2026-12-07T03-11-14-110-auto/`：每任务 V0 + 最终契约、30 个源码文件、live.png、record、真实 API 返回样本；4 个预览与集合接口实测 200。今日累计 7/8 任务有真实运行产物（blog 未跑）。
 - 产物评估 **平均 73 / C**：UI 4/4、实体 CRUD 6/6、分页/404/注入防护通过；P1 缺陷为筛选查询参数未贯通、ToDo 状态 PATCH 未接线、审批/流水缺 `*_id` 关联、低库存为静态占位；P2 为空 POST 返回 201 并填样例默认值、技术名泄漏 UI、implementationPath 仅后端。详见 `docs/memory/2026-12-07_generated_artifacts_eval.md` 与产物包 `evaluation.md`。
+
+## 2026-12-07 · 生成器硬化（过滤 / 关联 / 422）
+- 前端 GET 自动拼 query；后端 `normalizeFilters` + `keyword LIKE` + SQLite/Sequelize WHERE，集合与多实体路由均传 `request.query`。
+- `QuickCreate` 支持 `relations`：外键从父集合加载为 `<select>`；graph 从 `contract.relations` 推导 optionsEndpoint/labelField，并补进字段列表；外键可空不强制，避免阻塞 UI 验收。
+- 创建接口缺必填列返回 **422 `VALIDATION_REQUIRED_FIELDS`**；`created_at/updated_at/tenant_id` 服务端自动补，仅种子数据允许样例默认值。
+- 真实验证：expense 空 POST 422、`status`/`keyword` 过滤正确；inventory 关联选择 `product_id` 落库并返回关联对象；最终 inventory UI 验收 1/1。全量 Python **1116** 项通过。详见 `docs/memory/2026-12-07_generator_hardening.md`。
+- 未修：低库存静态占位、UI 技术名文案、implementationPath 仅后端、无生成测试。

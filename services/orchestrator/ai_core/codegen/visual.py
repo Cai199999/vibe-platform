@@ -1191,6 +1191,16 @@ def _render_action_runtime(actions: list[dict[str, Any]]) -> list[str]:
         "    return false;",
         "  }",
         "  const method = action.method || 'POST';",
+        "  if (method === 'GET' && payload) {",
+        "    const params = new URLSearchParams();",
+        "    Object.entries(payload).forEach(([key, value]) => {",
+        "      if (value !== undefined && value !== null && value !== '') {",
+        "        params.set(key, String(value));",
+        "      }",
+        "    });",
+        "    const query = params.toString();",
+        "    if (query) endpoint += (endpoint.includes('?') ? '&' : '?') + query;",
+        "  }",
         "  try {",
         "    const response = await fetch(endpoint, {",
         "      method,",
@@ -1360,7 +1370,7 @@ def _render_main_jsx() -> str:
 
 def _render_quick_create_jsx() -> str:
     """通用“+ 新增”弹窗：POST 到同一集合根，成功后通知列表 refetch。"""
-    return """import { useState } from 'react'
+    return """import { useEffect, useState } from 'react'
 
 const overlayStyle = {
   position: 'fixed',
@@ -1387,10 +1397,42 @@ const inputStyle = {
   borderRadius: 8,
 }
 
-export default function QuickCreate({ endpoint, fields = [] }) {
+export default function QuickCreate({ endpoint, fields = [], relations = [] }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [options, setOptions] = useState({})
+  const [loadingOptions, setLoadingOptions] = useState(false)
+
+  useEffect(() => {
+    if (!open || relations.length === 0) return undefined
+    let cancelled = false
+    setLoadingOptions(true)
+    Promise.all(
+      relations.map(async (relation) => {
+        try {
+          const response = await fetch(relation.optionsEndpoint)
+          if (!response.ok) return [relation.field, []]
+          const data = await response.json()
+          const rows = Array.isArray(data)
+            ? data
+            : data.items || data.data || data.records || []
+          return [relation.field, Array.isArray(rows) ? rows : []]
+        } catch (_error) {
+          return [relation.field, []]
+        }
+      }),
+    )
+      .then((entries) => {
+        if (!cancelled) setOptions(Object.fromEntries(entries))
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOptions(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   if (!endpoint) return null
 
@@ -1410,7 +1452,10 @@ export default function QuickCreate({ endpoint, fields = [] }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}))
+        throw new Error(detail.message || `HTTP ${response.status}`)
+      }
       window.dispatchEvent(
         new CustomEvent('vibe-action-success', { detail: { endpoint } }),
       )
@@ -1450,12 +1495,44 @@ export default function QuickCreate({ endpoint, fields = [] }) {
           >
             <h3 style={{ marginTop: 0 }}>新增记录</h3>
             <form onSubmit={submit} style={{ display: 'grid', gap: 10 }}>
-              {fields.map((field) => (
-                <label key={field} style={{ display: 'grid', gap: 4 }}>
-                  <span style={{ fontSize: 12, color: '#475569' }}>{field}</span>
-                  <input name={field} placeholder={`请输入${field}`} style={inputStyle} />
-                </label>
-              ))}
+              {fields.map((field) => {
+                const relation = relations.find((item) => item.field === field)
+                if (!relation) {
+                  return (
+                    <label key={field} style={{ display: 'grid', gap: 4 }}>
+                      <span style={{ fontSize: 12, color: '#475569' }}>{field}</span>
+                      <input
+                        name={field}
+                        placeholder={`请输入${field}`}
+                        style={inputStyle}
+                      />
+                    </label>
+                  )
+                }
+                const rows = options[field] || []
+                return (
+                  <label key={field} style={{ display: 'grid', gap: 4 }}>
+                    <span style={{ fontSize: 12, color: '#475569' }}>
+                      {relation.label || field}
+                    </span>
+                    <select
+                      name={field}
+                      defaultValue=""
+                      disabled={loadingOptions}
+                      style={inputStyle}
+                    >
+                      <option value="">
+                        {loadingOptions ? '加载中…' : '请选择'}
+                      </option>
+                      {rows.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {String(row[relation.labelField] ?? row.id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )
+              })}
               {error && <p style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="button" onClick={() => setOpen(false)} disabled={busy}>
@@ -1726,12 +1803,17 @@ class _ReactCompiler:
         visual_extensions: Iterable[VisualExtension] | None = None,
         collection_endpoints: Iterable[str] | None = None,
         collection_fields: Mapping[str, Iterable[str]] | None = None,
+        collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
     ) -> None:
         self.document = document
         self.include_interactions = include_interactions
         self.collection_fields = {
             str(key): [str(item) for item in values]
             for key, values in (collection_fields or {}).items()
+        }
+        self.collection_relations = {
+            str(key): [dict(item) for item in values]
+            for key, values in (collection_relations or {}).items()
         }
         self.fallback_endpoints = tuple(
             str(endpoint).strip()
@@ -2102,11 +2184,14 @@ class _ReactCompiler:
                         fields = self.collection_fields.get(
                             endpoint, ["name", "description"]
                         )[:6]
+                        relations = self.collection_relations.get(endpoint, [])
                         lines.append(
                             "      <QuickCreate endpoint="
                             + _js_string(endpoint)
                             + " fields={"
                             + json.dumps(fields, ensure_ascii=False)
+                            + "} relations={"
+                            + json.dumps(relations, ensure_ascii=False)
                             + "} />"
                         )
                     for upload in uploads[:2]:
@@ -2189,11 +2274,14 @@ class _ReactCompiler:
                     fields = self.collection_fields.get(
                         endpoint, ["name", "description"]
                     )[:6]
+                    relations = self.collection_relations.get(endpoint, [])
                     lines.append(
                         "      <QuickCreate endpoint="
                         + _js_string(endpoint)
                         + " fields={"
                         + json.dumps(fields, ensure_ascii=False)
+                        + "} relations={"
+                        + json.dumps(relations, ensure_ascii=False)
                         + "} />"
                     )
                 for upload in uploads[:2]:
@@ -2471,6 +2559,7 @@ def compile_visual_document(
     visual_extensions: Iterable[VisualExtension] | None = None,
     collection_endpoints: Iterable[str] | None = None,
     collection_fields: Mapping[str, Iterable[str]] | None = None,
+    collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
 ) -> VisualCompileResult:
     """确定性编译，并通过 Babel AST 门禁。
 
@@ -2499,6 +2588,7 @@ def compile_visual_document(
             visual_extensions=visual_extensions,
             collection_endpoints=collection_endpoints,
             collection_fields=collection_fields,
+            collection_relations=collection_relations,
         ).compile()
         primary = _apply_stack_dependencies(
             primary,

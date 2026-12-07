@@ -163,7 +163,10 @@ function defaultForColumn(column, model) {
   return `示例${model.entity || model.table}`
 }
 
-function buildValues(input = {}, { update = false, table = TABLE } = {}) {
+function buildValues(
+  input = {},
+  { update = false, table = TABLE, allowDefaults = false } = {},
+) {
   const model = modelFor(table)
   const body = { ...input }
   // 前端表单沿用 name/title；这里映射到 DDL 中真实的展示列。
@@ -181,16 +184,125 @@ function buildValues(input = {}, { update = false, table = TABLE } = {}) {
     }
     return values
   }
-  // NOT NULL 且无 DEFAULT 的列必须补齐，否则 MySQL 返回 500。
-  for (const column of requiredColumnsFor(model)) {
-    if (values[column] === undefined) {
-      values[column] = defaultForColumn(column, model)
+  // 种子数据允许补样例默认值；用户创建请求必须显式提供必填列，
+  // 由 assertRequired 返回 422，而不是静默写入“示例…”脏数据。
+  if (allowDefaults) {
+    for (const column of requiredColumnsFor(model)) {
+      if (values[column] === undefined) {
+        values[column] = defaultForColumn(column, model)
+      }
     }
   }
   if (model.columns.includes('tenant_id') && values.tenant_id === undefined) {
     values.tenant_id = 'tenant_local'
   }
+  // 审计时间列由服务端负责，不能要求前端传入。
+  const nowIso = new Date().toISOString()
+  if (model.columns.includes('created_at') && values.created_at === undefined) {
+    values.created_at = nowIso
+  }
+  if (model.columns.includes('updated_at') && values.updated_at === undefined) {
+    values.updated_at = nowIso
+  }
   return values
+}
+
+function validationError(fields) {
+  const error = new Error('缺少必填字段: ' + fields.join(', '))
+  error.status = 422
+  error.code = 'VALIDATION_REQUIRED_FIELDS'
+  error.fields = fields
+  return error
+}
+
+const AUTO_COLUMNS = new Set([
+  'created_at',
+  'updated_at',
+  'deleted_at',
+  'tenant_id',
+])
+
+function assertRequired(table, values) {
+  const model = modelFor(table)
+  const missing = requiredColumnsFor(model).filter((column) => {
+    if (AUTO_COLUMNS.has(column)) return false
+    const value = values[column]
+    return value === undefined || value === null || String(value).trim() === ''
+  })
+  if (missing.length > 0) throw validationError(missing)
+}
+
+// 查询过滤只接受 DDL 中真实存在的列，避免把任意 query 键拼进 SQL。
+function normalizeFilters(table, query = {}) {
+  const model = modelFor(table)
+  const filters = {}
+  for (const [key, raw] of Object.entries(query || {})) {
+    if (key === 'page' || key === 'size') continue
+    if (raw === undefined || raw === null || raw === '') continue
+    if (key === 'keyword') {
+      filters.keyword = String(raw)
+      continue
+    }
+    if (!model.columns.includes(key)) continue
+    const meta = model.columnMeta[key] || {}
+    const numeric = /INT|REAL|NUM|DEC|FLOAT|DOUBLE/i.test(meta.type || '')
+    filters[key] =
+      numeric && Number.isFinite(Number(raw)) ? Number(raw) : String(raw)
+  }
+  return filters
+}
+
+function sqliteFilterClause(table, filters) {
+  const model = modelFor(table)
+  const clauses = []
+  const params = []
+  for (const [key, value] of Object.entries(filters)) {
+    if (key === 'keyword') {
+      const textColumns = model.columns.filter((column) => {
+        const type = String((model.columnMeta[column] || {}).type || '')
+        return /TEXT|CHAR/i.test(type)
+      })
+      if (textColumns.length > 0) {
+        clauses.push(
+          '(' + textColumns.map((column) => `"${column}" LIKE ?`).join(' OR ') + ')',
+        )
+        textColumns.forEach(() => params.push(`%${value}%`))
+      }
+      continue
+    }
+    clauses.push(`"${key}" = ?`)
+    params.push(value)
+  }
+  return {
+    sql: clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '',
+    params,
+  }
+}
+
+async function ormFilterWhere(table, filters) {
+  const keys = Object.keys(filters)
+  if (keys.length === 0) return {}
+  const { Op } = await import('sequelize')
+  const model = modelFor(table)
+  const conditions = []
+  for (const [key, value] of Object.entries(filters)) {
+    if (key === 'keyword') {
+      const textColumns = model.columns.filter((column) => {
+        const type = String((model.columnMeta[column] || {}).type || '')
+        return /TEXT|CHAR/i.test(type)
+      })
+      if (textColumns.length > 0) {
+        conditions.push({
+          [Op.or]: textColumns.map((column) => ({
+            [column]: { [Op.like]: `%${value}%` },
+          })),
+        })
+      }
+      continue
+    }
+    conditions.push({ [key]: value })
+  }
+  return conditions.length > 0 ? { [Op.and]: conditions } : {}
 }
 
 function encodeSqlite(value) {
@@ -319,7 +431,7 @@ async function seedOrm(model) {
   const total = await model.count()
   if (Number(total) > 0) return
   for (const row of SEED_ROWS) {
-    await model.create(buildValues(row))
+    await model.create(buildValues(row, { allowDefaults: true }))
   }
 }
 
@@ -417,7 +529,7 @@ function seedSqlite(state) {
   const total = sqliteGet(state, `SELECT COUNT(*) AS total FROM "${TABLE}"`)
   if (Number(total?.total ?? 0) > 0) return
   for (const row of SEED_ROWS) {
-    sqliteInsert(state, buildValues(row))
+    sqliteInsert(state, buildValues(row, { allowDefaults: true }))
   }
 }
 
@@ -452,11 +564,14 @@ function buildIncludes(models) {
   return includes
 }
 
-export async function listRecords({ page = 1, size = 20 } = {}) {
+export async function listRecords({ page = 1, size = 20, filters = {} } = {}) {
+  const active = normalizeFilters(TABLE, filters)
   if (ORM_ENABLED) {
     const { model, models } = await getOrm()
     const includes = buildIncludes(models)
+    const where = await ormFilterWhere(TABLE, active)
     const { rows, count } = await model.findAndCountAll({
+      where,
       limit: size,
       offset: (page - 1) * size,
       order: [['id', 'DESC']],
@@ -474,14 +589,16 @@ export async function listRecords({ page = 1, size = 20 } = {}) {
     }
   }
   const state = await getSqliteState()
+  const { sql, params } = sqliteFilterClause(TABLE, active)
   const total = sqliteGet(
     state,
-    `SELECT COUNT(*) AS total FROM "${TABLE}"`,
+    `SELECT COUNT(*) AS total FROM "${TABLE}"${sql}`,
+    params,
   )
   const items = sqliteAll(
     state,
-    `SELECT * FROM "${TABLE}" ORDER BY "id" DESC LIMIT ? OFFSET ?`,
-    [size, (page - 1) * size],
+    `SELECT * FROM "${TABLE}"${sql} ORDER BY "id" DESC LIMIT ? OFFSET ?`,
+    [...params, size, (page - 1) * size],
   ).map((row) => attachSqliteRelations(state, row))
   return {
     items,
@@ -507,6 +624,7 @@ export async function getRecord(id) {
 
 export async function createRecord(input = {}) {
   const values = buildValues(input)
+  assertRequired(TABLE, values)
   if (ORM_ENABLED) {
     const { model, models } = await getOrm()
     const row = await model.create(values)
@@ -609,6 +727,7 @@ export async function createRelatedRecord(parentId, alias, input = {}) {
   const values = buildValues(input, { table: childTable })
   // 外键由 URL 决定，禁止前端伪造把子记录挂到别的父记录下。
   values[relation.foreignKey] = Number(parentId)
+  assertRequired(childTable, values)
   if (ORM_ENABLED) {
     const { models } = await getOrm()
     const child = models[childTable]
@@ -648,13 +767,19 @@ function resolveModelDef(table) {
   return MODEL_DEFS.find((item) => item.table.toLowerCase() === key) || null
 }
 
-export async function listTableRecords(table, { page = 1, size = 20 } = {}) {
+export async function listTableRecords(
+  table,
+  { page = 1, size = 20, filters = {} } = {},
+) {
   const def = resolveModelDef(table)
   if (!def) throw new Error(`UNKNOWN_TABLE:${table}`)
+  const active = normalizeFilters(def.table, filters)
   if (ORM_ENABLED) {
     const { models } = await getOrm()
     const model = models[def.table]
+    const where = await ormFilterWhere(def.table, active)
     const { rows, count } = await model.findAndCountAll({
+      where,
       limit: size,
       offset: (page - 1) * size,
       order: [['id', 'DESC']],
@@ -663,11 +788,16 @@ export async function listTableRecords(table, { page = 1, size = 20 } = {}) {
     return { items: rows, total: Number(count), page, size }
   }
   const state = await getSqliteState()
-  const total = sqliteGet(state, `SELECT COUNT(*) AS total FROM "${def.table}"`)
+  const { sql, params } = sqliteFilterClause(def.table, active)
+  const total = sqliteGet(
+    state,
+    `SELECT COUNT(*) AS total FROM "${def.table}"${sql}`,
+    params,
+  )
   const items = sqliteAll(
     state,
-    `SELECT * FROM "${def.table}" ORDER BY "id" DESC LIMIT ? OFFSET ?`,
-    [size, (page - 1) * size],
+    `SELECT * FROM "${def.table}"${sql} ORDER BY "id" DESC LIMIT ? OFFSET ?`,
+    [...params, size, (page - 1) * size],
   )
   return { items, total: Number(total?.total ?? 0), page, size }
 }
@@ -686,6 +816,7 @@ export async function createTableRecord(table, input = {}) {
   const def = resolveModelDef(table)
   if (!def) throw new Error(`UNKNOWN_TABLE:${table}`)
   const values = buildValues(input, { table: def.table })
+  assertRequired(def.table, values)
   if (ORM_ENABLED) {
     const { models } = await getOrm()
     const row = await models[def.table].create(values)
@@ -1365,7 +1496,7 @@ __AUTH_MIDDLEWARE__
 const listHandler = asyncHandler(async (request, response) => {
   const page = Math.max(1, Number(request.query.page || 1))
   const size = Math.min(100, Math.max(1, Number(request.query.size || 20)))
-  const result = await listRecords({ page, size })
+  const result = await listRecords({ page, size, filters: request.query })
   response.json({ ...result, table: TABLE, storage: STORAGE })
 })
 
@@ -1462,9 +1593,13 @@ app.use((request, response) => {
 
 app.use((error, _request, response, _next) => {
   console.error('[fullstack-api]', error)
-  response.status(error.status || 500).json({
-    code: 'INTERNAL_ERROR',
+  const status = error.status || 500
+  response.status(status).json({
+    code: error.code || 'INTERNAL_ERROR',
     message: String(error.message || error),
+    ...(error.fields
+      ? { fields: error.fields, userMessage: '请补齐必填字段后重试。' }
+      : {}),
   })
 })
 

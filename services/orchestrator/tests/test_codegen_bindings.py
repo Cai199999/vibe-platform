@@ -316,6 +316,55 @@ class ContractBindingTests(unittest.TestCase):
         self.assertIn("attempt < 2", compiled.files["src/DataList.jsx"])
         self.assertIn("重试", compiled.files["src/DataList.jsx"])
 
+    def test_quick_create_relations_and_get_query_params(self) -> None:
+        page = VisualNode(
+            id="nd_root",
+            type="page",
+            name="页面",
+            children=[VisualNode(id="nd_list", type="component", name="库存流水")],
+        )
+        document = VisualDocument(doc_id="vdoc_relations", title="库存", root=page)
+        frozen = freeze_visual_document(document)
+        enriched = apply_contract_interactions(
+            frozen,
+            [
+                {
+                    "component": "库存流水",
+                    "event": "change",
+                    "apiRoute": "/api/v1/stocks",
+                    "logic": "加载列表",
+                }
+            ],
+        )
+        compiled = compile_visual_document(
+            enriched,
+            include_interactions=True,
+            collection_endpoints=["/api/v1/stocks", "/api/v1/products"],
+            collection_fields={
+                "/api/v1/stocks": ["type", "quantity", "product_id"],
+                "/api/v1/products": ["name", "sku"],
+            },
+            collection_relations={
+                "/api/v1/stocks": [
+                    {
+                        "field": "product_id",
+                        "optionsEndpoint": "/api/v1/products",
+                        "labelField": "name",
+                        "label": "product_id",
+                    }
+                ]
+            },
+        )
+
+        app = compiled.files["src/App.jsx"]
+        quick_create = compiled.files["src/QuickCreate.jsx"]
+        self.assertIn("URLSearchParams", app)
+        self.assertIn("relations={", app)
+        self.assertIn("product_id", app)
+        self.assertIn("optionsEndpoint", quick_create)
+        self.assertIn("<select", quick_create)
+        self.assertIn("relation.label", quick_create)
+
     def test_stack_capabilities_match_default_codegen_stack(self) -> None:
         capabilities = get_stack_capabilities()
         self.assertIn("Node", capabilities.default["backend"])

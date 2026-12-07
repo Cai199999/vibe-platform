@@ -1,0 +1,50 @@
+"""生成模板硬化：必填校验、查询过滤与错误信封。"""
+
+from __future__ import annotations
+
+import unittest
+
+from ai_core.fullstack.templates import (
+    EXPRESS_SERVER_TEMPLATE,
+    SEQUELIZE_DB_TEMPLATE,
+)
+
+
+class GeneratedBackendTemplateTest(unittest.TestCase):
+    def test_user_create_requires_explicit_fields(self) -> None:
+        self.assertIn("function assertRequired", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("VALIDATION_REQUIRED_FIELDS", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("assertRequired(TABLE, values)", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn(
+            "assertRequired(def.table, values)", SEQUELIZE_DB_TEMPLATE
+        )
+        # 只有种子数据允许补样例默认值。
+        self.assertIn(
+            "buildValues(row, { allowDefaults: true })", SEQUELIZE_DB_TEMPLATE
+        )
+        self.assertIn("if (allowDefaults)", SEQUELIZE_DB_TEMPLATE)
+        # 审计时间列由服务端自动补，不计入用户必填字段。
+        self.assertIn("const AUTO_COLUMNS = new Set([", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn(
+            "values.created_at = nowIso", SEQUELIZE_DB_TEMPLATE
+        )
+
+    def test_list_filters_are_whitelisted_and_applied(self) -> None:
+        self.assertIn("function normalizeFilters", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("function sqliteFilterClause", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("async function ormFilterWhere", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("filters = {}", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("filters: request.query", EXPRESS_SERVER_TEMPLATE)
+        self.assertIn("sqliteFilterClause(TABLE, active)", SEQUELIZE_DB_TEMPLATE)
+
+    def test_validation_error_returns_422_envelope(self) -> None:
+        self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)
+        self.assertIn("const status = error.status || 500", EXPRESS_SERVER_TEMPLATE)
+        self.assertIn(
+            "code: error.code || 'INTERNAL_ERROR'", EXPRESS_SERVER_TEMPLATE
+        )
+        self.assertIn("...(error.fields", EXPRESS_SERVER_TEMPLATE)
+
+
+if __name__ == "__main__":
+    unittest.main()

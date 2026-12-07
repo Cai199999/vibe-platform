@@ -2837,7 +2837,7 @@ def _multi_entity_route_code(
             "  const size = Math.min(100, Math.max(1,"
             " Number(request.query.size || 20)))\n"
             f"  const result = await listTableRecords({table_js},"
-            " { page, size })\n"
+            " { page, size, filters: request.query })\n"
             f"  response.json({{ ...result, table: {table_js} }})\n"
         )
     elif kind == "collection" and method == "POST":

@@ -1223,6 +1223,50 @@ class FullstackGraphRunner:
                         )
                     }
                     collection_fields: dict[str, list[str]] = {}
+                    endpoint_by_table: dict[str, str] = {}
+                    for endpoint in collection_endpoints:
+                        segment = (
+                            endpoint.rstrip("/")
+                            .split("/")[-1]
+                            .replace("-", "_")
+                            .lower()
+                        )
+                        endpoint_by_table[segment] = endpoint
+                    # 子表新增表单需要外键选择器，而不是让用户手填裸 ID。
+                    collection_relations: dict[str, list[dict[str, str]]] = {}
+                    for relation in state["contract"].relations or []:
+                        child = str(relation.child_table or "").lower()
+                        parent = str(relation.parent_table or "").lower()
+                        child_endpoint = endpoint_by_table.get(child)
+                        parent_endpoint = endpoint_by_table.get(parent)
+                        if not child_endpoint or not parent_endpoint:
+                            continue
+                        parent_columns = tables.get(parent) or []
+                        label_field = next(
+                            (
+                                column
+                                for column in parent_columns
+                                if column.lower()
+                                in {"name", "title", "label", "code", "sku"}
+                            ),
+                            next(
+                                (
+                                    column
+                                    for column in parent_columns
+                                    if column.lower() not in {"id"}
+                                    and not column.lower().endswith("_id")
+                                ),
+                                "id",
+                            ),
+                        )
+                        collection_relations.setdefault(child_endpoint, []).append(
+                            {
+                                "field": str(relation.foreign_key or ""),
+                                "optionsEndpoint": parent_endpoint,
+                                "labelField": label_field,
+                                "label": str(relation.foreign_key or ""),
+                            }
+                        )
                     for endpoint in collection_endpoints:
                         segment = (
                             endpoint.rstrip("/")
@@ -1233,6 +1277,10 @@ class FullstackGraphRunner:
                         columns = tables.get(segment) or []
                         if not columns:
                             columns = next(iter(tables.values()), [])
+                        relation_fields = {
+                            item["field"]
+                            for item in collection_relations.get(endpoint, [])
+                        }
                         fields = [
                             column
                             for column in columns
@@ -1244,8 +1292,14 @@ class FullstackGraphRunner:
                                 "updated_at",
                                 "deleted_at",
                             }
-                            and not column.lower().endswith("_id")
+                            and (
+                                not column.lower().endswith("_id")
+                                or column in relation_fields
+                            )
                         ][:6]
+                        for field in relation_fields:
+                            if field not in fields:
+                                fields = fields[:5] + [field]
                         collection_fields[endpoint] = fields or [
                             "name",
                             "description",
@@ -1259,6 +1313,7 @@ class FullstackGraphRunner:
                         visual_extensions=extensions,
                         collection_endpoints=collection_endpoints,
                         collection_fields=collection_fields,
+                        collection_relations=collection_relations,
                     )
                 except VisualCodegenGateUnavailable as exc:
                     raise FullstackGenerationError(
