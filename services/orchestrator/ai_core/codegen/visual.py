@@ -1554,8 +1554,8 @@ export default function QuickCreate({ endpoint, fields = [], relations = [] }) {
 
 
 def _render_ai_chat_panel_jsx() -> str:
-    """AI-Native 对话面板：真实调用 /api/v1/ai/chat，维护多轮消息。"""
-    return """import { useState } from 'react'
+    """AI-Native 对话面板：SSE 流式 / 工具 Agent / 历史会话持久化。"""
+    return """import { useEffect, useState } from 'react'
 
 const INITIAL_MESSAGES = [
   {
@@ -1588,11 +1588,147 @@ const inputStyle = {
   resize: 'vertical',
 }
 
-export default function AiChatPanel({ endpoint = '/api/v1/ai/chat' }) {
+export default function AiChatPanel({
+  endpoint = '/api/v1/ai/chat/stream',
+  agentEndpoint = '/api/v1/ai/agent',
+  persistEndpoint = '',
+}) {
   const [messages, setMessages] = useState(INITIAL_MESSAGES)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [useTools, setUseTools] = useState(false)
+  const [toolTrace, setToolTrace] = useState([])
+  const historyUrl = persistEndpoint || '/api/v1/ai/history'
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`${historyUrl}?size=20`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return
+        const rows = Array.isArray(data)
+          ? data
+          : data.items || data.data || data.records || []
+        const restored = []
+        rows
+          .slice()
+          .reverse()
+          .forEach((row) => {
+            if (row?.question) {
+              restored.push({ role: 'user', content: String(row.question) })
+            }
+            if (row?.answer) {
+              restored.push({ role: 'assistant', content: String(row.answer) })
+            }
+          })
+        if (restored.length > 0) {
+          setMessages([INITIAL_MESSAGES[0], ...restored])
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [historyUrl])
+
+  const sendWithTools = async (next, question) => {
+    const response = await fetch(agentEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: next }),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`)
+    const payload = data.data || {}
+    setToolTrace(payload.toolCalls || [])
+    setMessages([
+      ...next,
+      { role: 'assistant', content: payload.content || '（空回复）' },
+    ])
+  }
+
+  const sendWithStream = async (next, question) => {
+    setMessages([...next, { role: 'assistant', content: '', pending: true }])
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: next }),
+    })
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(data.message || `HTTP ${response.status}`)
+    }
+    if (!response.body || !response.body.getReader) {
+      const data = await response.json()
+      const content = (data.data && data.data.content) || data.content || ''
+      setMessages([...next, { role: 'assistant', content }])
+      return
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let content = ''
+    let finished = false
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let index = buffer.indexOf('\\n\\n')
+      while (index >= 0) {
+        const frame = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        const line = frame
+          .split('\\n')
+          .find((item) => item.startsWith('data: '))
+        if (line) {
+          const payload = JSON.parse(line.slice(6))
+          if (payload.type === 'token') {
+            content += payload.delta || ''
+            setMessages((previous) => {
+              const copy = [...previous]
+              const last = copy[copy.length - 1]
+              if (last && last.role === 'assistant' && last.pending) {
+                copy[copy.length - 1] = {
+                  ...last,
+                  content: last.content + (payload.delta || ''),
+                }
+              }
+              return copy
+            })
+          } else if (payload.type === 'done') {
+            finished = true
+            content = payload.content || content
+            setMessages((previous) => {
+              const copy = [...previous]
+              const last = copy[copy.length - 1]
+              if (last && last.role === 'assistant') {
+                copy[copy.length - 1] = {
+                  ...last,
+                  content: payload.content || last.content,
+                  pending: false,
+                }
+              }
+              return copy
+            })
+          } else if (payload.type === 'error') {
+            throw new Error(payload.message || 'AI 服务错误')
+          }
+        }
+        index = buffer.indexOf('\\n\\n')
+      }
+    }
+    if (!finished) {
+      setMessages((previous) => {
+        const copy = [...previous]
+        const last = copy[copy.length - 1]
+        if (last && last.role === 'assistant') {
+          copy[copy.length - 1] = { ...last, pending: false }
+        }
+        return copy
+      })
+    }
+  }
 
   const send = async () => {
     const text = input.trim()
@@ -1602,21 +1738,23 @@ export default function AiChatPanel({ endpoint = '/api/v1/ai/chat' }) {
     setInput('')
     setBusy(true)
     setError('')
+    setToolTrace([])
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: next }),
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) {
-        throw new Error(data.message || `HTTP ${response.status}`)
+      if (useTools) {
+        await sendWithTools(next, text)
+      } else {
+        await sendWithStream(next, text)
       }
-      const answer =
-        (data.data && data.data.content) || data.content || '（空回复）'
-      setMessages([...next, { role: 'assistant', content: answer }])
     } catch (cause) {
       setError(String(cause.message || cause))
+      setMessages((previous) => {
+        const copy = [...previous]
+        const last = copy[copy.length - 1]
+        if (last && last.role === 'assistant') {
+          copy[copy.length - 1] = { ...last, pending: false }
+        }
+        return copy
+      })
     } finally {
       setBusy(false)
     }
@@ -1627,6 +1765,7 @@ export default function AiChatPanel({ endpoint = '/api/v1/ai/chat' }) {
     setMessages(INITIAL_MESSAGES)
     setError('')
     setInput('')
+    setToolTrace([])
   }
 
   return (
@@ -1640,32 +1779,54 @@ export default function AiChatPanel({ endpoint = '/api/v1/ai/chat' }) {
         }}
       >
         <strong>AI 客服助手</strong>
-        <button type="button" onClick={clear} disabled={busy}>
-          清空对话
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <label style={{ fontSize: 12, color: '#475569' }}>
+            <input
+              type="checkbox"
+              checked={useTools}
+              onChange={(event) => setUseTools(event.target.checked)}
+            />{' '}
+            使用工具
+          </label>
+          <button type="button" onClick={clear} disabled={busy}>
+            清空对话
+          </button>
+        </div>
       </header>
       <div style={listStyle}>
-        {messages.map((message, index) => (
-          <div
-            key={`${message.role}-${index}`}
-            style={{
-              justifySelf: message.role === 'user' ? 'end' : 'start',
-              maxWidth: '85%',
-              padding: '8px 12px',
-              borderRadius: 10,
-              background: message.role === 'user' ? '#dbeafe' : '#f1f5f9',
-            }}
-          >
-            <div style={{ fontSize: 11, color: '#64748b' }}>
-              {message.role === 'user' ? '你' : '助手'}
+        {messages.map((message, index) => {
+          if (message.pending && !message.content) return null
+          return (
+            <div
+              key={`${message.role}-${index}`}
+              style={{
+                justifySelf: message.role === 'user' ? 'end' : 'start',
+                maxWidth: '85%',
+                padding: '8px 12px',
+                borderRadius: 10,
+                background: message.role === 'user' ? '#dbeafe' : '#f1f5f9',
+              }}
+            >
+              <div style={{ fontSize: 11, color: '#64748b' }}>
+                {message.role === 'user' ? '你' : '助手'}
+              </div>
+              <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
+                {message.content}
+              </p>
             </div>
-            <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
-              {message.content}
-            </p>
-          </div>
-        ))}
-        {busy && <p style={{ color: '#64748b' }}>思考中…</p>}
+          )
+        })}
+        {busy &&
+          messages[messages.length - 1]?.role === 'assistant' &&
+          !messages[messages.length - 1]?.content && (
+            <p style={{ color: '#64748b' }}>思考中…</p>
+          )}
       </div>
+      {toolTrace.length > 0 && (
+        <p style={{ fontSize: 12, color: '#475569', margin: 0 }}>
+          已调用工具：{toolTrace.map((item) => item.name).join('、')}
+        </p>
+      )}
       {error && (
         <p style={{ color: '#b91c1c', margin: 0 }}>请求失败：{error}</p>
       )}
@@ -1951,9 +2112,11 @@ class _ReactCompiler:
         collection_fields: Mapping[str, Iterable[str]] | None = None,
         collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
         ai_chat_enabled: bool = False,
+        ai_persist_endpoint: str = "",
     ) -> None:
         self.document = document
         self.ai_chat_enabled = bool(ai_chat_enabled)
+        self.ai_persist_endpoint = str(ai_persist_endpoint or "")
         self.include_interactions = include_interactions
         self.collection_fields = {
             str(key): [str(item) for item in values]
@@ -2356,7 +2519,16 @@ class _ReactCompiler:
                             + " />"
                         )
                     if include_ai:
-                        lines.append("      <AiChatPanel />")
+                        persist = (
+                            _js_string(self.ai_persist_endpoint)
+                            if self.ai_persist_endpoint
+                            else ""
+                        )
+                        lines.append(
+                            "      <AiChatPanel"
+                            + (f" persistEndpoint={{{persist}}}" if persist else "")
+                            + " />"
+                        )
                     lines.append("    </>")
                 else:
                     lines.extend(self._render_node(root, 4))
@@ -2448,7 +2620,16 @@ class _ReactCompiler:
                         + " />"
                     )
                 if self.ai_chat_enabled:
-                    lines.append("      <AiChatPanel />")
+                    persist = (
+                        _js_string(self.ai_persist_endpoint)
+                        if self.ai_persist_endpoint
+                        else ""
+                    )
+                    lines.append(
+                        "      <AiChatPanel"
+                        + (f" persistEndpoint={{{persist}}}" if persist else "")
+                        + " />"
+                    )
                 lines.append("    </>")
             elif root is not None:
                 lines.extend(self._render_node(root, 4))
@@ -2718,6 +2899,7 @@ def compile_visual_document(
     collection_fields: Mapping[str, Iterable[str]] | None = None,
     collection_relations: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
     ai_chat_enabled: bool = False,
+    ai_persist_endpoint: str = "",
 ) -> VisualCompileResult:
     """确定性编译，并通过 Babel AST 门禁。
 
@@ -2748,6 +2930,7 @@ def compile_visual_document(
             collection_fields=collection_fields,
             collection_relations=collection_relations,
             ai_chat_enabled=ai_chat_enabled,
+            ai_persist_endpoint=ai_persist_endpoint,
         ).compile()
         primary = _apply_stack_dependencies(
             primary,

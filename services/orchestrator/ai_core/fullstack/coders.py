@@ -2371,6 +2371,8 @@ def _business_route_code(
 
 
 AI_CHAT_PATH = "/api/v1/ai/chat"
+AI_CHAT_STREAM_PATH = "/api/v1/ai/chat/stream"
+AI_AGENT_PATH = "/api/v1/ai/agent"
 AI_ANALYZE_PATH = "/api/v1/ai/analyze"
 OPENAI_VERSION = "^4.104.0"
 
@@ -2425,6 +2427,20 @@ const createChatCompletion = async (client, payload) => {
   }
   throw lastError
 }
+// 对话落库：核心表含 question/answer 时自动保存；其它表失败只告警。
+const persistAiTurn = async (question, answer) => {
+  if (!question || !answer) return
+  try {
+    await createRecord({
+      question: String(question).slice(0, 2000),
+      answer: String(answer).slice(0, 8000),
+    })
+  } catch (error) {
+    console.warn('[fullstack-api] AI turn persist skipped:', error?.message)
+  }
+}
+const lastUserMessage = (messages) =>
+  [...messages].reverse().find((item) => item.role === 'user')?.content || ''
 const aiUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -2498,10 +2514,12 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
       temperature: 0.3,
       max_tokens: AI_MAX_TOKENS,
     })
+    const content = completion.choices?.[0]?.message?.content || ''
+    await persistAiTurn(lastUserMessage(messages), content)
     response.json({
       success: true,
       data: {
-        content: completion.choices?.[0]?.message?.content || '',
+        content,
         model: completion.model || AI_MODEL,
         usage: completion.usage || null,
         latencyMs: Date.now() - startedAt,
@@ -2515,6 +2533,246 @@ app.post('/api/v1/ai/chat', asyncHandler(async (request, response) => {
       message: 'AI 服务暂时不可用，请稍后重试',
     })
   }
+}))
+
+// POST /api/v1/ai/chat/stream：SSE 增量返回，降低首字延迟。
+app.post('/api/v1/ai/chat/stream', asyncHandler(async (request, response) => {
+  const client = getOpenAIClient()
+  if (!client) return aiNotConfigured(response)
+  const rawMessages = Array.isArray(request.body?.messages)
+    ? request.body.messages
+    : []
+  if (rawMessages.length === 0 || rawMessages.length > 50) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 必须为 1~50 条',
+    })
+  }
+  const messages = rawMessages
+    .map((item) => ({
+      role: ['system', 'user', 'assistant'].includes(item?.role)
+        ? item.role
+        : 'user',
+      content: String(item?.content || '').slice(0, 8000),
+    }))
+    .filter((item) => item.content.trim())
+  if (messages.length === 0) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 不能为空',
+    })
+  }
+  const finalMessages = AI_SYSTEM_PROMPT
+    ? [{ role: 'system', content: AI_SYSTEM_PROMPT }, ...messages]
+    : messages
+  let budget = finalMessages.reduce(
+    (total, item) => total + item.content.length,
+    0,
+  )
+  let start = AI_SYSTEM_PROMPT ? 1 : 0
+  while (budget > AI_CONTEXT_MAX_CHARS && finalMessages.length - start > 1) {
+    budget -= finalMessages[start].content.length
+    start += 1
+  }
+  const contextMessages = finalMessages.slice(
+    start - (AI_SYSTEM_PROMPT ? 1 : 0),
+  )
+  response.status(200)
+  response.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  response.setHeader('Cache-Control', 'no-cache, no-transform')
+  response.setHeader('Connection', 'keep-alive')
+  const send = (payload) =>
+    response.write(`data: ${JSON.stringify(payload)}\n\n`)
+  const startedAt = Date.now()
+  try {
+    const stream = await createChatCompletion(client, {
+      model: AI_MODEL,
+      messages: contextMessages,
+      temperature: 0.3,
+      max_tokens: AI_MAX_TOKENS,
+      stream: true,
+      stream_options: { include_usage: true },
+    })
+    let content = ''
+    let usage = null
+    for await (const chunk of stream) {
+      const delta = chunk.choices?.[0]?.delta?.content || ''
+      if (delta) {
+        content += delta
+        send({ type: 'token', delta })
+      }
+      if (chunk.usage) usage = chunk.usage
+    }
+    await persistAiTurn(lastUserMessage(messages), content)
+    send({
+      type: 'done',
+      content,
+      model: AI_MODEL,
+      usage,
+      latencyMs: Date.now() - startedAt,
+      contextMessages: contextMessages.length,
+    })
+    response.end()
+  } catch (error) {
+    console.error(
+      '[fullstack-api] AI chat stream failed',
+      error?.status || 'unknown',
+    )
+    send({
+      type: 'error',
+      code: 'AI_UPSTREAM_ERROR',
+      message: 'AI 服务暂时不可用，请稍后重试',
+    })
+    response.end()
+  }
+}))
+
+// POST /api/v1/ai/agent：带工具的 Agent 循环（查询历史 / 获取时间）。
+const AI_AGENT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_conversations',
+      description: '按关键词查询历史会话记录，返回最近 5 条。',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '检索关键词' },
+        },
+        required: ['keyword'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_current_time',
+      description: '获取当前 UTC 时间（ISO 8601）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+]
+
+const runAgentTool = async (name, rawArguments) => {
+  let args = {}
+  try {
+    args = JSON.parse(rawArguments || '{}')
+  } catch (_error) {
+    args = {}
+  }
+  if (name === 'search_conversations') {
+    const result = await listRecords({
+      page: 1,
+      size: 5,
+      filters: { keyword: String(args.keyword || '') },
+    })
+    return { tool: name, items: result.items || [] }
+  }
+  if (name === 'get_current_time') {
+    return { tool: name, now: new Date().toISOString() }
+  }
+  return { tool: name, error: 'UNKNOWN_TOOL' }
+}
+
+app.post('/api/v1/ai/agent', asyncHandler(async (request, response) => {
+  const client = getOpenAIClient()
+  if (!client) return aiNotConfigured(response)
+  const rawMessages = Array.isArray(request.body?.messages)
+    ? request.body.messages
+    : []
+  if (rawMessages.length === 0 || rawMessages.length > 50) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 必须为 1~50 条',
+    })
+  }
+  const messages = rawMessages
+    .map((item) => ({
+      role: ['system', 'user', 'assistant'].includes(item?.role)
+        ? item.role
+        : 'user',
+      content: String(item?.content || '').slice(0, 8000),
+    }))
+    .filter((item) => item.content.trim())
+  if (messages.length === 0) {
+    return response.status(400).json({
+      code: 'INVALID_MESSAGES',
+      message: 'messages 不能为空',
+    })
+  }
+  const working = AI_SYSTEM_PROMPT
+    ? [{ role: 'system', content: AI_SYSTEM_PROMPT }, ...messages]
+    : [...messages]
+  const startedAt = Date.now()
+  const toolCalls = []
+  let usage = null
+  try {
+    for (let round = 0; round < 4; round += 1) {
+      const completion = await createChatCompletion(client, {
+        model: AI_MODEL,
+        messages: working,
+        temperature: 0.3,
+        max_tokens: AI_MAX_TOKENS,
+        tools: AI_AGENT_TOOLS,
+        tool_choice: 'auto',
+      })
+      usage = completion.usage || usage
+      const message = completion.choices?.[0]?.message || {}
+      if (!message.tool_calls || message.tool_calls.length === 0) {
+        const content = message.content || ''
+        await persistAiTurn(lastUserMessage(messages), content)
+        return response.json({
+          success: true,
+          data: {
+            content,
+            model: completion.model || AI_MODEL,
+            usage,
+            toolCalls,
+            latencyMs: Date.now() - startedAt,
+          },
+        })
+      }
+      working.push(message)
+      for (const call of message.tool_calls) {
+        const toolResult = await runAgentTool(
+          call.function?.name,
+          call.function?.arguments,
+        )
+        toolCalls.push({ name: call.function?.name, ...toolResult })
+        working.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify(toolResult),
+        })
+      }
+    }
+    response.json({
+      success: true,
+      data: {
+        content: '工具调用轮次已达上限，请缩小问题范围后重试。',
+        model: AI_MODEL,
+        usage,
+        toolCalls,
+        latencyMs: Date.now() - startedAt,
+        exhausted: true,
+      },
+    })
+  } catch (error) {
+    console.error('[fullstack-api] AI agent failed', error?.status || 'unknown')
+    response.status(502).json({
+      code: 'AI_UPSTREAM_ERROR',
+      message: 'AI 服务暂时不可用，请稍后重试',
+    })
+  }
+}))
+
+// GET /api/v1/ai/history：读取最近 20 轮对话（核心表 question/answer）。
+app.get('/api/v1/ai/history', asyncHandler(async (_request, response) => {
+  const result = await listRecords({ page: 1, size: 20 })
+  response.json({
+    success: true,
+    data: { items: result.items || [], total: result.total || 0 },
+  })
 }))
 
 // POST /api/v1/ai/analyze：上传文件 + 提示词，调用 Responses API 做真实分析。
@@ -2606,6 +2864,9 @@ def build_ai_support(
         },
         "routes_registered": [
             ("POST", AI_CHAT_PATH, "ai.chat"),
+            ("POST", AI_CHAT_STREAM_PATH, "ai.chat.stream"),
+            ("POST", AI_AGENT_PATH, "ai.agent"),
+            ("GET", "/api/v1/ai/history", "ai.history"),
             ("POST", AI_ANALYZE_PATH, "ai.analyze"),
         ],
     }

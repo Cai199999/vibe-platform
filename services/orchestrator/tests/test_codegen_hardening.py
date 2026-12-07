@@ -57,6 +57,14 @@ class GeneratedBackendTemplateTest(unittest.TestCase):
         self.assertIn("usage: completion.usage", _AI_BACKEND_ROUTES)
         self.assertIn("latencyMs", _AI_BACKEND_ROUTES)
         self.assertIn("OPENAI_SYSTEM_PROMPT", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("/api/v1/ai/chat/stream", _AI_BACKEND_ROUTES)
+        self.assertIn("/api/v1/ai/agent", _AI_BACKEND_ROUTES)
+        self.assertIn("text/event-stream", _AI_BACKEND_ROUTES)
+        self.assertIn("search_conversations", _AI_BACKEND_ROUTES)
+        self.assertIn("get_current_time", _AI_BACKEND_ROUTES)
+        self.assertIn("toolCalls", _AI_BACKEND_ROUTES)
+        self.assertIn("persistAiTurn", _AI_BACKEND_MIDDLEWARE)
+        self.assertIn("/api/v1/ai/history", _AI_BACKEND_ROUTES)
 
     def test_validation_error_returns_422_envelope(self) -> None:
         self.assertIn("error.status = 422", SEQUELIZE_DB_TEMPLATE)

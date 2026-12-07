@@ -1976,25 +1976,39 @@ test('collection pagination', async () => {
   assert.equal(Array.isArray(data.items), true)
 })
 
-test('AI chat endpoint is wired and fails closed without key', async () => {
+test('AI history endpoint returns items', async () => {
   const route = (ROUTES.routes || []).find(
-    (item) => item.method === 'POST' && item.path === '/api/v1/ai/chat',
+    (item) => item.method === 'GET' && item.path === '/api/v1/ai/history',
   )
   if (!route) return
-  const response = await fetch(BASE + route.path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({
-      messages: [{ role: 'user', content: 'ping' }],
-    }),
-  })
-  if (process.env.OPENAI_API_KEY) {
-    assert.ok([200, 503].includes(response.status))
-    return
-  }
-  assert.equal(response.status, 503)
+  const response = await fetch(BASE + route.path)
+  assert.equal(response.status, 200)
   const data = await response.json()
-  assert.equal(data.code, 'AI_NOT_CONFIGURED')
+  assert.equal(Array.isArray(data.data?.items), true)
+})
+
+test('AI endpoints are wired and fail closed without key', async () => {
+  const paths = ['/api/v1/ai/chat', '/api/v1/ai/chat/stream', '/api/v1/ai/agent']
+  for (const path of paths) {
+    const route = (ROUTES.routes || []).find(
+      (item) => item.method === 'POST' && item.path === path,
+    )
+    if (!route) continue
+    const response = await fetch(BASE + route.path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: 'ping' }],
+      }),
+    })
+    if (process.env.OPENAI_API_KEY) {
+      assert.ok([200, 503].includes(response.status))
+      continue
+    }
+    assert.equal(response.status, 503)
+    const data = await response.json()
+    assert.equal(data.code, 'AI_NOT_CONFIGURED')
+  }
 })
 """
 

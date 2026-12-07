@@ -379,13 +379,16 @@ class ContractBindingTests(unittest.TestCase):
             frozen,
             include_interactions=True,
             ai_chat_enabled=True,
+            ai_persist_endpoint="/api/v1/conversations",
         )
 
         app = compiled.files["src/App.jsx"]
         panel = compiled.files["src/AiChatPanel.jsx"]
         self.assertIn("import AiChatPanel from './AiChatPanel.jsx'", app)
-        self.assertIn("<AiChatPanel />", app)
-        self.assertIn("/api/v1/ai/chat", panel)
+        self.assertIn('<AiChatPanel persistEndpoint={"/api/v1/conversations"} />', app)
+        self.assertIn("/api/v1/ai/chat/stream", panel)
+        self.assertIn("/api/v1/ai/agent", panel)
+        self.assertIn("使用工具", panel)
         self.assertIn("messages", panel)
         self.assertIn("思考中", panel)
         self.assertIn("清空对话", panel)

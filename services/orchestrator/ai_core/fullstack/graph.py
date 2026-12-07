@@ -1267,6 +1267,14 @@ class FullstackGraphRunner:
                                 "label": str(relation.foreign_key or ""),
                             }
                         )
+                    # AI 会话若核心表包含 question/answer，面板可自动回灌历史。
+                    ai_persist_endpoint = ""
+                    for table_name, columns in tables.items():
+                        lowered = {str(item).lower() for item in columns}
+                        if {"question", "answer"} <= lowered:
+                            ai_persist_endpoint = endpoint_by_table.get(table_name, "")
+                            if ai_persist_endpoint:
+                                break
                     for endpoint in collection_endpoints:
                         segment = (
                             endpoint.rstrip("/")
@@ -1315,6 +1323,7 @@ class FullstackGraphRunner:
                         collection_fields=collection_fields,
                         collection_relations=collection_relations,
                         ai_chat_enabled=bool(contract.include_ai_capability),
+                        ai_persist_endpoint=ai_persist_endpoint,
                     )
                 except VisualCodegenGateUnavailable as exc:
                     raise FullstackGenerationError(

@@ -90,3 +90,45 @@
 - 对话落库与历史摘要；
 - 金标 AI 质量评测（相关性/幻觉/多轮一致性）；
 - 工具调用 / RAG。
+
+## AI Agent P1（流式 / 持久化 / 工具 / 评测，同日追加）
+
+### 流式与工具
+
+- 新增 `POST /api/v1/ai/chat/stream`：SSE `token` / `done` /
+  `error`，`done` 带 usage、latencyMs、contextMessages。
+- 新增 `POST /api/v1/ai/agent`：DeepSeek/OpenAI 工具循环，
+  tools = `search_conversations`（查历史会话）与 `get_current_time`，
+  最多 4 轮，返回 `toolCalls` 轨迹。
+- 真实 DeepSeek 流式：首 token **810ms**，总 **1078ms**，
+  usage 75 tokens；Agent 工具调用：
+  `search_conversations` 命中历史记录并引用会话 ID。
+- AiChatPanel 默认走 SSE；勾选“使用工具”切换 Agent 端点，
+  展示已调用工具。Playwright（mock SSE/agent）：流式回复、
+  工具回复、工具轨迹、历史回灌全部通过，0 page error。
+
+### 对话持久化
+
+- 后端 `persistAiTurn`：核心表含 question/answer 时自动落库；
+  其它表失败只告警。
+- `GET /api/v1/ai/history` 返回最近 20 轮；面板同时支持从
+  核心集合回灌（`persistEndpoint`）。
+- 真实验证：流式调用后 history 返回 4 条（含种子 + 新对话），
+  Agent 能检索到该轮问题与回答。
+
+### AI 质量评测
+
+- 新增 `scripts/ai_agent_eval.mjs`：6 条金标用例（问候、能力、
+  不编造政策、简洁、工具查询、工具时间），断言关键词 / 禁止项 /
+  字数 / 工具调用；输出 passRate、P50/P95、token。
+- 沙盒真实评测：**6/6 PASS**，P50 **913ms**，P95 **1835ms**，
+  1519 tokens，2 个工具用例命中。
+- 生成测试新增 AI history 与 chat/stream/agent 无 Key 503 用例；
+  BuildVerifier 自动测试 **1691ms 通过**。
+- 全量 Python **1122 项通过**。
+
+### 仍未做
+
+- 历史摘要压缩（当前按字符预算裁剪）；
+- 真实 RAG 语料检索（当前工具只查会话表）；
+- 人工质量评分与多轮一致性金标。

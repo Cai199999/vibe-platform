@@ -346,3 +346,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - AI 契约自动注入 `AiChatPanel`：真实调用 `/api/v1/ai/chat`，多轮消息、loading、错误、清空、Enter 发送；不再只是静态视觉节点。
 - 后端新增 `OPENAI_TIMEOUT_MS`、3 次 429/5xx 退避重试、`OPENAI_MAX_TOKENS`、`AI_CONTEXT_MAX_CHARS` 上下文裁剪、默认 system prompt；响应带 `usage/latencyMs/contextMessages`。
 - 验证：Playwright mock 上游问候/回显/回复/清空/错误全过（0 page error）；真实 DeepSeek 200、服务端 686ms、67 tokens；生成测试 AI 503 用例通过；全量 Python **1122**。仍未做流式、持久化、AI 质量金标与工具调用。详见 `docs/memory/2026-12-07_generated_tests_and_ai_agent.md`。
+
+## 2026-12-07 · AI Agent P1（流式/持久化/工具/评测）
+- 新增 `/api/v1/ai/chat/stream` SSE（首 token 810ms、done 带 usage/latency）、`/api/v1/ai/agent` 工具循环（search_conversations/get_current_time，返回 toolCalls）；AiChatPanel 默认流式，可勾选“使用工具”。
+- 对话自动落库（核心表 question/answer）+ `GET /api/v1/ai/history` + 面板历史回灌；真实 Agent 能检索到上一轮退货问题。
+- `scripts/ai_agent_eval.mjs`：6 条金标用例真实 **6/6 PASS**，P50 913ms / P95 1835ms / 1519 tokens；生成测试含 AI 503/history，BuildVerifier 1691ms 通过；全量 Python 1122。
