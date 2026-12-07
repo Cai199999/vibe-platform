@@ -1,73 +1,70 @@
 {
-  "version": "six-goals-2026-12-05-v2",
-  "source": "docs/memory/2026-12-05_six_goals_review_v2.md",
+  "version": "six-goals-2026-12-07-v3",
+  "source": "docs/memory/2026-12-07_six_goals_review_v3.md",
   "signals": [
     {
       "goalId": "G1",
       "title": "真实业务任务与量化",
-      "score": 82,
+      "score": 85,
       "target": 90,
       "gaps": [
-        "真实业务任务集只有 5 个，缺跨领域覆盖",
-        "真实用户反馈尚未回流评测数据集"
+        "完整 8 任务真实回归尚未执行，当前为 mock 8/8 与新增 3 任务真实 3/3"
       ],
-      "evidence": "reports/flywheel/rollback-drill-20261205T064749Z.json"
+      "evidence": "reports/g1/runs/2026-12-07T01-21-42-145-auto/summary.md"
     },
     {
       "goalId": "G2",
       "title": "完整后端工程体系",
-      "score": 78,
+      "score": 85,
       "target": 90,
       "gaps": [
-        "租户读取隔离仍依赖仓储谓词，数据库层只拦写",
-        "Run / 审批 / 指标未全部落库，缺保留策略"
+        "实时指标仍在内存，服务重启后看板不能从归档回读"
       ],
-      "evidence": "apps/platform-bff/src/main/resources/db/migration"
+      "evidence": "reports/platform/platform-eval-20261207-030213.json"
     },
     {
       "goalId": "G3",
       "title": "任务规划与多 Agent",
-      "score": 81,
-      "target": 90,
+      "score": 88,
+      "target": 92,
       "gaps": [
-        "通用规划器仍是固定模板，缺真实任务评测",
-        "A2A 违规列表仅进程内，跨副本未汇总"
+        "复杂任务的步骤仍由固定规则生成，缺动态拆解",
+        "普通任务的计划未持久化，只有飞轮计划可回读与恢复"
       ],
-      "evidence": "services/orchestrator/ai_core/planning/generic.py"
+      "evidence": "reports/planner/baseline.json"
     },
     {
       "goalId": "G4",
       "title": "上下文工程",
-      "score": 82,
-      "target": 90,
+      "score": 88,
+      "target": 92,
       "gaps": [
-        "RAG 召回 1/12 未命中，字段级检索仍不足",
-        "记忆偏好决策未写入统一决策台账"
+        "用户画像与项目摘要变更没有可追溯记录",
+        "企业长文档仍缺真实语料评测"
       ],
-      "evidence": "reports/rag/baseline.json"
+      "evidence": "services/orchestrator/data/rag/rag-recall-20261207T012149Z.json"
     },
     {
       "goalId": "G5",
       "title": "评估与可观测",
-      "score": 88,
-      "target": 92,
+      "score": 91,
+      "target": 94,
       "gaps": [
-        "回归对比未接入 CI 发布门禁",
-        "告警 Webhook 未对接真实外部通道",
-        "OTel 遥测仅落本地 JSONL，缺保留与采样策略"
+        "外部值班平台尚未接入真实凭据，当前仅本地 sink 验证",
+        "Collector 仍为本地 JSONL 替身，缺长期指标后端与可视化"
       ],
-      "evidence": "scripts/g1_multi_round_stability.mjs"
+      "evidence": "reports/regression/eval-gate-latest.json"
     },
     {
       "goalId": "G6",
       "title": "人机协同",
-      "score": 91,
-      "target": 92,
+      "score": 94,
+      "target": 96,
       "gaps": [
-        "用户 HITL 决策（澄清/删除确认）未全部写入统一台账",
-        "协作 bridge 直连 build_feedback，绕过运行时门禁"
+        "长时 Run 的人工接管仍依赖取消后重跑，缺原地接管",
+        "HITL 已统一入账，但前端尚未提供跨 Run / 项目的时间线视图"
       ],
-      "evidence": "docs/memory/2026-12-05_flywheel_v1_6.md"
+      "evidence": "services/orchestrator/ai_core/decisions/hitl.py"
     }
   ]
 }

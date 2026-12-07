@@ -48,6 +48,9 @@ A2A_ALLOWED: frozenset[tuple[str, str, str, str]] = frozenset(
         ("Architect", "BackendCoder", "contract_confirmed", "GENERATE_WITH_CONTRACT"),
         # 交付阶段：InfraCoder 完成打包后向 Architect 汇报交付就绪。
         ("InfraCoder", "Architect", "delivery_ready", "PACKAGE"),
+        # 测试 Agent 汇报验收结果（失败需复核 / 通过只回执）。
+        ("TestAgent", "Architect", "test_report", "REVIEW_TEST_FAILURE"),
+        ("TestAgent", "Architect", "test_report", "ACK_TEST_REPORT"),
     }
 )
 

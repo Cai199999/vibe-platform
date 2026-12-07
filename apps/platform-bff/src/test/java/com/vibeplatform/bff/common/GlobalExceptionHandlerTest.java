@@ -1,10 +1,6 @@
 package com.vibeplatform.bff.common;
 
-import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -12,10 +8,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vibeplatform.bff.audit.AuditEventRepository;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,12 +34,31 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void tenantGuardViolationReturnsForbiddenAndWritesAudit() throws Exception {
         ObjectMapper objectMapper = new ObjectMapper();
-        AuditEventRepository repository = mock(AuditEventRepository.class);
-        ObjectProvider<AuditEventRepository> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(repository);
+        // 宿主 Java 25 上 Mockito 无法 mock 具体类；用记录型子类替代。
+        RecordingRepository repository = new RecordingRepository();
+        ObjectProvider<AuditEventRepository> provider = new ObjectProvider<>() {
+            @Override
+            public AuditEventRepository getObject() {
+                return repository;
+            }
+
+            @Override
+            public AuditEventRepository getObject(Object... args) {
+                return repository;
+            }
+
+            @Override
+            public AuditEventRepository getIfAvailable() {
+                return repository;
+            }
+
+            @Override
+            public AuditEventRepository getIfUnique() {
+                return repository;
+            }
+        };
         MockMvc guarded = MockMvcBuilders.standaloneSetup(new TenantGuardController())
                 .setControllerAdvice(new GlobalExceptionHandler(objectMapper, provider))
                 .build();
@@ -52,15 +70,46 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.code").value("TENANT_ISOLATION_VIOLATION"))
                 .andExpect(jsonPath("$.traceId").value("trc_tenant_guard"));
 
-        verify(repository).record(
-                eq("tenant_local"),
-                eq("trc_tenant_guard"),
-                eq("user_a"),
-                eq("GET"),
-                eq("/test/tenant-guard"),
-                eq(403),
-                contains("TENANT_GUARD")
-        );
+        assertThat(repository.records).hasSize(1);
+        assertThat(repository.records.get(0).subList(0, 6))
+                .containsExactly(
+                        "tenant_local",
+                        "trc_tenant_guard",
+                        "user_a",
+                        "GET",
+                        "/test/tenant-guard",
+                        "403"
+                );
+        assertThat(repository.records.get(0).get(6)).contains("TENANT_GUARD");
+    }
+
+    private static final class RecordingRepository extends AuditEventRepository {
+        private final List<List<String>> records = new ArrayList<>();
+
+        private RecordingRepository() {
+            super(new JdbcTemplate());
+        }
+
+        @Override
+        public void record(
+                String tenantId,
+                String traceId,
+                String actor,
+                String method,
+                String path,
+                int status,
+                String detail
+        ) {
+            records.add(List.of(
+                    tenantId,
+                    String.valueOf(traceId),
+                    String.valueOf(actor),
+                    method,
+                    path,
+                    String.valueOf(status),
+                    String.valueOf(detail)
+            ));
+        }
     }
 
     @Test

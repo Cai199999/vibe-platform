@@ -313,3 +313,9 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - `CollaborationBridge.ingest_feedback` 先过 `A2AFeedbackLog.check`，越权抛 `A2AViolation` 并写决策台账；允许矩阵补充 `InfraCoder→Architect delivery_ready/PACKAGE`。
 - 验证：A2A/协作 37 项、原型/错误路由 21 项通过；python-ai 重建。v1.11 **PROMOTED**，旧计划 **13/13 DONE**。
 - 下一步必须先基于最新六目标信号重建计划（否则 `LOOP_NO_READY_TASK`）。详见 `docs/memory/2026-12-07_flywheel_v1_11.md`。
+
+## 2026-12-07 · 全量测试与六目标复评 v3
+- 全量 CI PASS：Python **1112**、前端 **115 + build**、BFF **71**、Eval gate OK。修复 BFF `GlobalExceptionHandlerTest` 在宿主 Java 25 的 Mockito 具体类 mock 失败（改用记录型 Repository + 手写 ObjectProvider）；A2A 允许矩阵补 `TestAgent→Architect test_report`。
+- 平台自评 **99.0 A**（architecture/契约/溯源/门禁/确定性/交付/安全/可观测均 100；production_readiness 90 仅云部署未过），报告 `reports/platform/platform-eval-20261207-030213.json`。
+- 六目标复评 v3：G1 85 / G2 85 / G3 88 / G4 88 / G5 91 / G6 94，综合 **84 → 89**；外部待办仍为人工接受率、真实 IdP、云部署。
+- 新信号 `six-goals-2026-12-07-v3` 生成计划 `plan_7ea7f49f980b`（10 个真实剩余差距任务，未启动迭代）。详见 `docs/memory/2026-12-07_six_goals_review_v3.md`。
