@@ -331,3 +331,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 创建接口缺必填列返回 **422 `VALIDATION_REQUIRED_FIELDS`**；`created_at/updated_at/tenant_id` 服务端自动补，仅种子数据允许样例默认值。
 - 真实验证：expense 空 POST 422、`status`/`keyword` 过滤正确；inventory 关联选择 `product_id` 落库并返回关联对象；最终 inventory UI 验收 1/1。全量 Python **1116** 项通过。详见 `docs/memory/2026-12-07_generator_hardening.md`。
 - 未修：低库存静态占位、UI 技术名文案、implementationPath 仅后端、无生成测试。
+
+## 2026-12-07 · 契约质量确定性修正
+- 修复 BACKEND_BINDING 畸形 DDL 根因：`_snake` acronym（SKU→sku/ID→id）、`_column_map` 优先 ASCII fields、中文字段别名、库存流水/出入库实体消歧、表单 `*Id` 合并进实体并生成关系。
+- 真实 inventory 04-34：`products` 与 `movements` 列名正确、`products 1-N movements` 关系存在，UI 验收 1/1；422/过滤/关联选择复验通过。全量 Python **1118** 项通过。
+- 交互式修改仍走契约 `REVISE` / “追加修改需求”，未新增直接编辑 JSON 的编辑器。

@@ -44,6 +44,33 @@
   DDL（`i_d`/`s_k_u`），导致关联与字段列表为空，属模型/契约质量，
   不是模板缺陷。
 
+## 4. 契约质量：确定性修正（2026-12-07 追加）
+
+畸形 DDL（`s_k_u` / `i_d` / `records` 子表 / 中文列名丢失）来自
+BACKEND_BINDING 的确定性装配，不是模型随机输出：
+
+- `_snake` 对连续大写逐字母拆分：`SKU -> s_k_u`、`ID -> i_d`；
+  改为标准 acronym 处理（`SKU -> sku`、`productId -> product_id`）。
+- `_column_map` 优先使用 ASCII `fields` 作列名，示例行只提供值；
+  模型把 sample_data 键写成中文时不再丢失列。
+- 新增中文字段别名映射（名称/库存/阈值/类型/数量/时间…）与实体
+  短语消歧（库存流水/出入库 → movement，低库存 → product）。
+- 写表单字段合并进所属实体，`productId` 进入外键列，关系推断
+  才能生成 `products -> movements`。
+- 中文样例 + 中文 fields 的装配测试覆盖 `products` / `movements` /
+  `product_id`，禁止再出现 `s_k_u`/`records`。
+
+真实验证（inventory 04-34）：DDL 为 `products(id,name,sku,stock,
+threshold,created_at)` 与 `movements(id,product_id,type,quantity,
+created_at)`，关系 `products 1-N movements`；UI 验收 1/1。
+全量 Python **1118 项通过**。
+
+## 交互时修改契约
+
+- 保留并推荐现有交互：契约确认面板的 `REVISE`（写明修改点后重生成）
+  与确认后的“追加修改需求”，都走 Architect 修订，不直接手改 JSON。
+- 本轮只做服务端确定性修正；未新增“直接编辑契约 JSON”的编辑器。
+
 ## 仍未修复
 
 - 库存低库存指标仍是静态占位。

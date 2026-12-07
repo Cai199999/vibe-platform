@@ -148,6 +148,122 @@ class MultiEntityBindingTest(unittest.TestCase):
         )
         self.assertTrue(report.valid, report.issues)
 
+    def test_chinese_sample_keys_use_fields_for_columns(self) -> None:
+        contract = {
+            "components": [
+                {
+                    "name": "商品列表",
+                    "role": "table",
+                    "fields": ["name", "sku", "stock", "threshold"],
+                    "sampleData": [
+                        {
+                            "产品名称": "商品A",
+                            "SKU": "SKU001",
+                            "库存": 100,
+                            "阈值": 20,
+                        }
+                    ],
+                },
+                {
+                    "name": "库存流水表",
+                    "role": "table",
+                    "fields": ["productId", "type", "quantity", "createdAt"],
+                    "sampleData": [
+                        {
+                            "商品ID": 1,
+                            "类型": "入库",
+                            "数量": 100,
+                            "时间": "2025-04-01 10:00",
+                        }
+                    ],
+                },
+                {
+                    "name": "入库/出库表单",
+                    "role": "form",
+                    "fields": ["productId", "type", "quantity"],
+                },
+            ],
+            "frontendRoutes": [{"path": "/", "name": "库存"}],
+            "includeAiCapability": False,
+        }
+
+        draft = build_binding_draft(_context(), contract)
+
+        self.assertIsNotNone(draft)
+        ddl = draft.database_ddl
+        self.assertIn("CREATE TABLE products", ddl)
+        self.assertIn("CREATE TABLE movements", ddl)
+        self.assertNotIn("CREATE TABLE records", ddl)
+        self.assertIn("name VARCHAR", ddl)
+        self.assertIn("sku VARCHAR", ddl)
+        self.assertNotIn("s_k_u", ddl)
+        self.assertIn("product_id BIGINT", ddl)
+        self.assertTrue(
+            any(
+                item.child_table == "movements" and item.parent_table == "products"
+                for item in draft.relations
+            )
+        )
+
+    def test_chinese_fields_are_mapped_to_ascii_columns(self) -> None:
+        contract = {
+            "components": [
+                {
+                    "name": "商品列表表格",
+                    "role": "table",
+                    "fields": ["ID", "名称", "SKU", "库存", "阈值"],
+                    "sampleData": [
+                        {
+                            "ID": 1,
+                            "名称": "产品A",
+                            "SKU": "SKU-001",
+                            "库存": 50,
+                            "阈值": 10,
+                        }
+                    ],
+                },
+                {
+                    "name": "库存流水表格",
+                    "role": "table",
+                    "fields": ["ID", "商品", "类型", "数量", "时间"],
+                    "sampleData": [
+                        {
+                            "ID": 1,
+                            "商品": "产品A",
+                            "类型": "入库",
+                            "数量": 50,
+                            "时间": "2025-03-01 10:00",
+                        }
+                    ],
+                },
+                {
+                    "name": "入库/出库模态表单",
+                    "role": "form",
+                    "fields": ["productId", "type", "quantity"],
+                },
+            ],
+            "frontendRoutes": [{"path": "/", "name": "库存"}],
+            "includeAiCapability": False,
+        }
+
+        draft = build_binding_draft(_context(), contract)
+
+        self.assertIsNotNone(draft)
+        ddl = draft.database_ddl
+        self.assertIn("CREATE TABLE products", ddl)
+        self.assertIn("CREATE TABLE movements", ddl)
+        self.assertNotIn("CREATE TABLE records", ddl)
+        for column in ("name", "sku", "stock", "threshold"):
+            self.assertIn(column, ddl)
+        for column in ("product_id", "product_name", "type", "quantity"):
+            self.assertIn(column, ddl)
+        self.assertTrue(
+            any(
+                item.child_table == "movements" and item.parent_table == "products"
+                for item in draft.relations
+            )
+        )
+
     def test_unmatched_form_becomes_child_table(self) -> None:
         draft = build_binding_draft(_context(), _expense_contract())
         self.assertIsNotNone(draft)

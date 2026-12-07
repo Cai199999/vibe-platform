@@ -52,6 +52,58 @@ _FILTER_FIELDS = {
 }
 _HEAVY_COLUMNS = {"actions", "action"}
 
+# 比单字领域词更具体的组件名短语：优先用于消歧“商品库存”与“库存流水”。
+_CN_PHRASE_ENTITY = {
+    "库存流水": "movement",
+    "库存变动": "movement",
+    "出入库": "movement",
+    "入库": "movement",
+    "出库": "movement",
+    "低库存": "product",
+}
+
+# 模型偶尔把 fields 也写成中文；映射到稳定 ASCII 列名。
+_CN_FIELD_ALIASES = {
+    "ID": "id",
+    "名称": "name",
+    "标题": "title",
+    "姓名": "name",
+    "商品": "product_name",
+    "商品名称": "product_name",
+    "商品ID": "product_id",
+    "类型": "type",
+    "数量": "quantity",
+    "库存": "stock",
+    "当前库存": "stock",
+    "阈值": "threshold",
+    "时间": "created_at",
+    "创建时间": "created_at",
+    "更新时间": "updated_at",
+    "状态": "status",
+    "价格": "price",
+    "金额": "amount",
+    "申请人": "applicant",
+    "审批人": "reviewer",
+    "决定": "decision",
+    "意见": "comment",
+    "内容": "content",
+    "标签": "tags",
+    "描述": "description",
+    "备注": "note",
+    "公司": "company",
+    "负责人": "owner",
+    "关键词": "keyword",
+    "开始日期": "start_date",
+    "结束日期": "end_date",
+}
+
+
+def _column_name(key: Any) -> str:
+    raw = str(key or "").strip()
+    if raw in _CN_FIELD_ALIASES:
+        return _CN_FIELD_ALIASES[raw]
+    return _snake(raw)
+
 
 def _component_text(component: dict[str, Any]) -> str:
     return (
@@ -87,21 +139,44 @@ def _entity_base(component: dict[str, Any]) -> str:
     ]
     if kept:
         return _snake("".join(kept))
-    for chinese, english in _CN_ENTITY.items():
-        if chinese in str(component.get("name") or ""):
-            return english
+    name = str(component.get("name") or "")
+    phrases = [
+        (len(phrase), english)
+        for phrase, english in _CN_PHRASE_ENTITY.items()
+        if phrase in name
+    ]
+    if phrases:
+        return max(phrases)[1]
+    matches = [
+        (len(chinese), english)
+        for chinese, english in _CN_ENTITY.items()
+        if chinese in name
+    ]
+    if matches:
+        return max(matches)[1]
     return ""
 
 
 def _column_map(component: dict[str, Any]) -> dict[str, Any]:
+    """优先使用 ASCII ``fields`` 作为列名，示例行只提供值。
+
+    模型常把 sample_data 的键写成中文（产品名称 / 库存），直接把示例键
+    当列名会得到空列或 s_k_u 这类畸形名。``fields`` 是稳定的 ASCII
+    契约；示例行按同名键或字段顺序取值。
+    """
     sample = _sample(component)
-    keys = list(sample.keys()) if sample else _fields(component)
+    sample_values = list(sample.values())
+    fields = _fields(component)
+    keys = fields or list(sample.keys())
     columns: dict[str, Any] = {}
-    for key in keys:
-        column = _snake(key)
+    for index, key in enumerate(keys):
+        column = _column_name(key)
         if not column or column in _HEAVY_COLUMNS:
             continue
-        columns.setdefault(column, sample.get(key) if sample else None)
+        value = sample.get(key)
+        if value is None and sample_values and index < len(sample_values):
+            value = sample_values[index]
+        columns.setdefault(column, value)
     return columns
 
 
@@ -261,6 +336,12 @@ def build_multi_entity_draft(
             write_forms.append((component, entity))
         elif fields:
             pending_forms.append((component, fields))
+
+    # 表单字段可能补充数据组件没列出的外键（例如 productId），
+    # 合并后关系推断才能生成 products -> movements 的关联。
+    for component, entity in write_forms:
+        for column, value in _column_map(component).items():
+            entity["column_map"].setdefault(column, value)
 
     # 无归属的表单生成子表：字段 + 主表外键。
     for component, fields in pending_forms:

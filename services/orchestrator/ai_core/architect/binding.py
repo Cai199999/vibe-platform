@@ -103,7 +103,10 @@ _EXTRA_NOISE = {
 
 
 def _snake(value: str) -> str:
-    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(value or "").strip())
+    """驼峰转 snake_case；连续大写按一个词处理（SKU -> sku，ID -> id）。"""
+    text = str(value or "").strip()
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)
+    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", text)
     text = re.sub(r"[^0-9a-zA-Z_]+", "_", text)
     return re.sub(r"_+", "_", text).strip("_").lower()
 
