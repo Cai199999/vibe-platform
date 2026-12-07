@@ -57,6 +57,30 @@ export default function ScaledPreview({
 }) {
   const screenRef = useRef(null)
   const iframeRef = useRef(null)
+  // 预览入口 trace：BFF 生成 W3C traceparent，附加到 iframe URL，
+  // 生成应用的 AI 面板以它为父上下文，串起“平台 → 应用 → 模型/工具”。
+  const [tracedSrc, setTracedSrc] = useState(src)
+
+  useEffect(() => {
+    let cancelled = false
+    const applyTrace = async () => {
+      try {
+        const response = await fetch('/api/v1/otel/preview-trace')
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const data = await response.json()
+        if (!data?.traceparent) throw new Error('missing traceparent')
+        const url = new URL(src, window.location.href)
+        url.searchParams.set('traceparent', data.traceparent)
+        if (!cancelled) setTracedSrc(url.toString())
+      } catch (_error) {
+        if (!cancelled) setTracedSrc(src)
+      }
+    }
+    if (src) applyTrace()
+    return () => {
+      cancelled = true
+    }
+  }, [src])
   const onPickRef = useRef(onInspectPick)
   const onRouteChangeRef = useRef(onRouteChange)
   const inspectModeRef = useRef(inspectMode)
@@ -578,7 +602,7 @@ export default function ScaledPreview({
       <iframe
         ref={iframeRef}
         className="runtime-preview-frame"
-        src={src}
+        src={tracedSrc}
         title={title}
         sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
         onLoad={() => {

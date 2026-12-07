@@ -366,3 +366,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - Collector `/summary` 按 service 与 `tenant.id|app.id` 聚合 spans/errors/errorRate/lastTrace；生成应用上报 `VIBE_TENANT_ID/APP_ID/APP_NAME`。
 - BFF `GET /api/v1/admin/otel/apps` 代理 summary；`OtelAppAlertService` 每 60s 对 `APP_ERROR_RATE_HIGH:<appId>` 告警（阈值/样本/间隔可配），复用告警台账/Webhook。真实出现 `tenant_demo|proj_demo` 分组。
 - 验证：Python **1123**、BFF **73**。边界：Collector 聚合进程内、重启归零；UI 未展示；UI→BFF→应用仍两条 trace。
+
+## 2026-12-07 · 预览 traceparent 统一链路
+- BFF `GET /api/v1/otel/preview-trace` 生成 `preview.open` span 并返回 traceparent；ScaledPreview 把它追加到 iframe URL；AiChatPanel 从 URL 读取并沿用同一 traceId。
+- 实测同一 trace `1db594fa…` 同时包含 BFF `preview.open` 与生成应用 `ai.chat`；结合已有 Collector tenant/app 聚合与按应用告警，形成平台→应用→模型/工具的完整可追踪链路。
+- 验证：Python 1123、BFF 73、前端 115 + build。

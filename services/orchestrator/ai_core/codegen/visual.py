@@ -1382,22 +1382,6 @@ const overlayStyle = {
   justifyContent: 'center',
   zIndex: 60,
 }
-const randomHex = (length) => {
-  const bytes = new Uint8Array(length / 2)
-  globalThis.crypto?.getRandomValues?.(bytes)
-  return Array.from(bytes, (item) =>
-    item.toString(16).padStart(2, '0'),
-  ).join('')
-}
-const makeTraceContext = () => {
-  const traceId = randomHex(32)
-  const spanId = randomHex(16)
-  return {
-    traceId,
-    traceparent: `00-${traceId}-${spanId}-01`,
-  }
-}
-
 const panelStyle = {
   width: 'min(480px, 92vw)',
   maxHeight: '86vh',
@@ -1579,6 +1563,31 @@ const INITIAL_MESSAGES = [
     content: '你好，我是 AI 客服助手。请输入你的问题，我会尽量简洁地回答。',
   },
 ]
+
+const PREVIEW_TRACEPARENT = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get('traceparent') || ''
+  } catch (_error) {
+    return ''
+  }
+})()
+
+const randomHex = (length) => {
+  const bytes = new Uint8Array(length / 2)
+  globalThis.crypto?.getRandomValues?.(bytes)
+  return Array.from(bytes, (item) =>
+    item.toString(16).padStart(2, '0'),
+  ).join('')
+}
+const makeTraceContext = () => {
+  const match = /^00-([0-9a-f]{32})-[0-9a-f]{16}-01$/.exec(PREVIEW_TRACEPARENT)
+  const traceId = match ? match[1] : randomHex(32)
+  const spanId = randomHex(16)
+  return {
+    traceId,
+    traceparent: `00-${traceId}-${spanId}-01`,
+  }
+}
 
 const panelStyle = {
   border: '1px solid #cbd5e1',

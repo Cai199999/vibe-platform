@@ -231,3 +231,24 @@
 - 平台 UI 尚未展示该面板；告警检查默认 60s。
 - UI → 平台 BFF → 生成应用仍是两条 trace；下一步需要预览入口
   透传 traceparent。
+
+## 预览入口 traceparent：平台与生成应用同一 Trace（同日追加）
+
+- BFF `GET /api/v1/otel/preview-trace`：
+  - 显式创建 `preview.open` span（Micrometer Tracer）；
+  - 返回 W3C `traceparent` 与 traceId；no-op tracer 时回退随机 ID。
+- `ScaledPreview` 打开预览前拉取该 traceparent，附加到 iframe URL。
+- 生成应用 `AiChatPanel` 从 `location.search` 读取 `traceparent`，
+  其 AI/Agent 请求沿用同一 traceId，仅生成新的 spanId。
+- 真实验证：
+  - BFF `preview.open` 与生成应用 `ai.chat` 出现在同一 trace
+    `1db594fa0809efe33c05bb26fcee5c4e`；
+  - 面板发出的 `X-Trace-Id` / `traceparent` 与 BFF 返回的 traceId 一致；
+  - 生成应用 span 仍带 tenant/app 资源属性并进入 Collector。
+- 现在链路为：平台 BFF `preview.open` → iframe traceparent →
+  生成应用 `ai.chat` / `ai.agent` / `ai.tool.*` → Collector `/summary`
+  → Admin `/api/v1/admin/otel/apps` 与按应用告警。
+
+### 验证
+
+- Python **1123**、BFF **73**、前端 **115 + build** 全通过。
