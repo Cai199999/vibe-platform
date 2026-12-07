@@ -319,3 +319,7 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 平台自评 **99.0 A**（architecture/契约/溯源/门禁/确定性/交付/安全/可观测均 100；production_readiness 90 仅云部署未过），报告 `reports/platform/platform-eval-20261207-030213.json`。
 - 六目标复评 v3：G1 85 / G2 85 / G3 88 / G4 88 / G5 91 / G6 94，综合 **84 → 89**；外部待办仍为人工接受率、真实 IdP、云部署。
 - 新信号 `six-goals-2026-12-07-v3` 生成计划 `plan_7ea7f49f980b`（10 个真实剩余差距任务，未启动迭代）。详见 `docs/memory/2026-12-07_six_goals_review_v3.md`。
+
+## 2026-12-07 · 真实产物生成
+- 真实 DeepSeek 全栈生成 4 任务（todo / crm / inventory / expense）**4/4 PASS**、UI 自动验收 4/4，P50/P95 **246.1s / 250.5s**，Architect 成本 **¥0.313802**（全栈 CodeGen 成本未单独计量；账户余额实际减少约 ¥1.97）。
+- 产物包 `reports/generated/2026-12-07T03-11-14-110-auto/`：每任务 V0 + 最终契约、30 个源码文件、live.png、record、真实 API 返回样本；4 个预览与集合接口实测 200。今日累计 7/8 任务有真实运行产物（blog 未跑）。
