@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.AgentShare;
+import com.vibeplatform.bff.admin.AdminMetricsDtos.AgentUsage;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.MetricsData;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.Overview;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.RecentRun;
@@ -72,6 +73,27 @@ public class AdminMetricsService {
 
     private final Map<String, String> agentNames =
             new HashMap<>(BUILTIN_AGENT_NAMES);
+
+    /** 节点级 usage：Architect / Fullstack 事件带 node，进程内累计。 */
+    private final Map<String, NodeUsage> nodeUsage = new LinkedHashMap<>();
+
+    /** 已知节点的中文展示名；未知节点直接显示原始 node 名。 */
+    private static final Map<String, String> NODE_NAMES = Map.ofEntries(
+            Map.entry("DBACoder", "数据库工程师"),
+            Map.entry("BackendCoder", "后端工程师"),
+            Map.entry("FrontendCoder", "前端工程师"),
+            Map.entry("BuildVerifier", "构建验证"),
+            Map.entry("Applier", "代码应用器"),
+            Map.entry("ConsistencyVerifier", "一致性校验"),
+            Map.entry("draft_contract", "契约起草"),
+            Map.entry("revise_contract", "契约修复"),
+            Map.entry("architect_analyze", "架构分析"),
+            Map.entry("summarize_history", "对话压缩"),
+            Map.entry("retrieve_knowledge", "知识检索"),
+            Map.entry("ingest_context", "源码读取"),
+            Map.entry("contract_ready", "契约确认"),
+            Map.entry("binding", "后端绑定")
+    );
 
     private Instant lastEventAt;
 
@@ -406,6 +428,10 @@ public class AdminMetricsService {
     ) {
         JsonNode usage = payload.get("usage");
         if (usage == null || !usage.isObject()) {
+            // Fullstack 的 fullstack.completed 使用 camelCase tokenUsage。
+            usage = payload.get("tokenUsage");
+        }
+        if (usage == null || !usage.isObject()) {
             return;
         }
         long input = Math.max(0, usage.path("inputTokens").asLong(0));
@@ -431,6 +457,23 @@ public class AdminMetricsService {
         if (!currency.isBlank()) {
             run.currency = currency;
         }
+        // 节点级归因：Architect 的 node.finished 与 Fullstack 的 Coder /
+        // 校验事件都带 node；UI Run 的汇总 usage 没有 node，只计入 Run 级。
+        if (!node.isBlank()) {
+            String label = text(payload, "label");
+            NodeUsage item = nodeUsage.computeIfAbsent(
+                    node,
+                    key -> new NodeUsage(nodeDisplayName(key))
+            );
+            if (!isBlank(label)) {
+                item.displayName = label;
+            }
+            item.add(input, output, cached, calls, cost, currency);
+        }
+    }
+
+    private String nodeDisplayName(String node) {
+        return NODE_NAMES.getOrDefault(node, node);
     }
 
     // --------------------------------------------------------
@@ -520,8 +563,62 @@ public class AdminMetricsService {
                 overview,
                 agentDistribution(),
                 recentRuns(now),
-                usage
+                usage,
+                agentUsage()
         );
+    }
+
+    /**
+     * Run 级 Agent 消耗包含归档回灌，重启后仍完整；节点级消耗来自当前
+     * 进程观测到的事件，用于区分架构师、Coder 与构建验证等内部节点。
+     */
+    private List<AgentUsage> agentUsage() {
+        List<AgentUsage> rows = new ArrayList<>();
+        Map<String, RunUsage> runRows = new LinkedHashMap<>();
+        for (MutableRun run : runs.values()) {
+            String agentId = isBlank(run.agentId) ? "unknown" : run.agentId;
+            RunUsage item = runRows.computeIfAbsent(
+                    agentId,
+                    key -> new RunUsage(agentName(key))
+            );
+            item.runs++;
+            item.inputTokens += run.inputTokens;
+            item.outputTokens += run.outputTokens;
+            item.calls += run.calls;
+            item.cost += run.cost;
+            if (!isBlank(run.currency)) {
+                item.currency = run.currency;
+            }
+        }
+        runRows.forEach((agentId, item) -> rows.add(new AgentUsage(
+                agentId,
+                item.displayName,
+                "run",
+                item.inputTokens,
+                item.outputTokens,
+                item.inputTokens + item.outputTokens,
+                item.calls,
+                roundCost(item.cost),
+                item.currency,
+                item.runs
+        )));
+        nodeUsage.forEach((node, item) -> rows.add(new AgentUsage(
+                node,
+                item.displayName,
+                "node",
+                item.inputTokens,
+                item.outputTokens,
+                item.inputTokens + item.outputTokens,
+                item.calls,
+                roundCost(item.cost),
+                item.currency,
+                0
+        )));
+        rows.sort(Comparator.comparingLong(AgentUsage::totalTokens)
+                .reversed()
+                .thenComparing(AgentUsage::scope)
+                .thenComparing(AgentUsage::agentId));
+        return rows;
     }
 
     private List<AgentShare> agentDistribution() {
@@ -740,6 +837,56 @@ public class AdminMetricsService {
             long durationMs,
             String sandboxId
     ) {
+    }
+
+    /** Run 级 Agent 聚合；计入归档回灌的历史 Run。 */
+    private static final class RunUsage {
+
+        private final String displayName;
+        private long inputTokens;
+        private long outputTokens;
+        private long calls;
+        private double cost;
+        private String currency = "CNY";
+        private long runs;
+
+        private RunUsage(String displayName) {
+            this.displayName = displayName;
+        }
+    }
+
+    /** 节点级 usage；只统计当前进程收到的事件。 */
+    private static final class NodeUsage {
+
+        private String displayName;
+        private long inputTokens;
+        private long outputTokens;
+        private long cachedInputTokens;
+        private long calls;
+        private double cost;
+        private String currency = "CNY";
+
+        private NodeUsage(String displayName) {
+            this.displayName = displayName;
+        }
+
+        private void add(
+                long input,
+                long output,
+                long cached,
+                long callCount,
+                double amount,
+                String currencyCode
+        ) {
+            inputTokens += input;
+            outputTokens += output;
+            cachedInputTokens += cached;
+            calls += callCount;
+            cost += amount;
+            if (!isBlank(currencyCode)) {
+                currency = currencyCode;
+            }
+        }
     }
 
     /** 可变聚合记录；只在 {@link AdminMetricsService} 的同步块内访问。 */

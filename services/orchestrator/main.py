@@ -27,6 +27,7 @@ from ai_core.api.flywheel import router as flywheel_router
 from ai_core.api.flywheel_loop import router as flywheel_loop_router
 from ai_core.api.fullstack import router as fullstack_router
 from ai_core.api.generated_apps import router as generated_apps_router
+from ai_core.api.models import router as models_router
 from ai_core.api.planning import router as planning_router
 from ai_core.api.runs import router as runs_router
 from ai_core.api.sandbox import router as sandbox_router
@@ -113,6 +114,7 @@ app.include_router(flywheel_router)
 app.include_router(flywheel_loop_router)
 app.include_router(fullstack_router)
 app.include_router(generated_apps_router)
+app.include_router(models_router)
 app.include_router(planning_router)
 app.include_router(supervisor_router)
 app.include_router(testing_router)

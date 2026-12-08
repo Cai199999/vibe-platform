@@ -1614,6 +1614,17 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         previous: ContractDraft,
         feedback: str,
     ) -> ContractDraft:
+        # 只让模型输出发生变化的字段，未改字段从上一版继承。
+        # 契约修复的延迟主要来自输出 token：整份契约重写通常要 60–120 秒，
+        # 局部补丁通常只涉及 apiRoutes / databaseDdl 等少数字段。
+        full_previous = _draft_to_payload(previous)
+        prompt_previous = dict(full_previous)
+        prompt_previous.pop("visualDocument", None)
+        markdown = str(prompt_previous.get("contractMarkdown") or "")
+        if len(markdown) > 6000:
+            prompt_previous["contractMarkdown"] = (
+                markdown[:6000] + "\n\n…（已截断，仅供理解；未要求修改时不要输出）"
+            )
         system = (
             "你是软件交付架构师。上一版实施契约未通过确定性校验。"
             "请严格根据校验反馈修复，不要扩写无关内容；仍然只输出契约 JSON。\n"
@@ -1645,7 +1656,11 @@ class DeepSeekArchitectLLM(ArchitectLLM):
             "api_routes 中的 path 逐字符一致，纯前端交互留空；用户明确不要"
             "交互或区域待定时，组件必须 is_placeholder:true 且不写交互，"
             "禁止编造 onClick 与请求。include_ai_capability 必须与用户需求一致："
-            "AI 对话 / 生成 / 筛选分析为 true，纯 CRUD 为 false。"
+            "AI 对话 / 生成 / 筛选分析为 true，纯 CRUD 为 false。\n"
+            "【修复输出格式】只输出需要修改的字段，返回 JSON 对象即可；未修改"
+            "的字段必须省略，列表字段输出修正后的完整列表。不要输出 "
+            "visualDocument，平台会按最新 components 重建。除非校验反馈明确"
+            "要求，否则不要重新输出 contractMarkdown。"
         )
         system += _project_mode_block(context.project_mode)
         system += _output_phase_block(context.output_phase)
@@ -1655,13 +1670,18 @@ class DeepSeekArchitectLLM(ArchitectLLM):
         system += _changelog_block(context)
         human = (
             f"{_contract_human(context)}\n\n"
-            f"上一版契约:\n{json.dumps(_draft_to_payload(previous), ensure_ascii=False, default=str)}\n\n"
-            f"校验反馈:\n{feedback[:3000]}"
+            f"上一版契约（已省略 visualDocument）:\n"
+            f"{json.dumps(prompt_previous, ensure_ascii=False, default=str)}\n\n"
+            f"校验反馈:\n{feedback[:3000]}\n\n"
+            "请只返回需要修改的字段；未修改字段省略。必须修复校验反馈中的"
+            "全部问题，相关字段一起输出。"
         )
-        raw = self._invoke("architect_contract", system, human)
-        return self._ensure_v0_visual(
-            context, _parse_contract_draft(_extract_json(raw))
+        raw = self._invoke_json("architect_contract", system, human)
+        merged = _merge_repair_payload(
+            full_previous,
+            _extract_json(raw),
         )
+        return self._ensure_v0_visual(context, _parse_contract_draft(merged))
 
     def summarize_history(self, text: str, max_chars: int = 200) -> str:
         """用廉价模型把长对话压缩为核心需求与约束。"""
@@ -2272,6 +2292,64 @@ def _parse_contract_draft(payload: dict[str, Any]) -> ContractDraft:
         ),
         skeleton_mode=bool(payload.get("skeleton_mode") or payload.get("skeletonMode")),
     )
+
+
+_REPAIR_KEY_ALIASES = {
+    "contract_markdown": "contractMarkdown",
+    "tech_stack": "techStack",
+    "api_routes": "apiRoutes",
+    "database_ddl": "databaseDdl",
+    "component_interactions": "componentInteractions",
+    "frontend_routes": "frontendRoutes",
+    "page_layout": "pageLayout",
+    "visual_document": "visualDocument",
+    "ui_logic": "uiLogic",
+    "frontend_data_model": "frontendDataModel",
+    "script_spec": "scriptSpec",
+    "implementation_path": "implementationPath",
+    "include_ai_capability": "includeAiCapability",
+    "skeleton_mode": "skeletonMode",
+}
+
+_REPAIR_ALLOWED_KEYS = {
+    "contractMarkdown",
+    "techStack",
+    "apiRoutes",
+    "databaseDdl",
+    "relations",
+    "componentInteractions",
+    "frontendRoutes",
+    "pageLayout",
+    "components",
+    "visualDocument",
+    "uiLogic",
+    "frontendDataModel",
+    "scriptSpec",
+    "implementationPath",
+    "assumptions",
+    "includeAiCapability",
+    "skeletonMode",
+}
+
+
+def _merge_repair_payload(
+    previous: dict[str, Any],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """把模型返回的局部字段合并进上一版契约。
+
+    兼容模型偶尔使用 snake_case；未知字段直接丢弃，避免把临时说明写进
+    契约。视觉树始终由确定性构建器按最新 components 重建，因此不沿用
+    模型返回的 visualDocument。
+    """
+    merged = dict(previous)
+    for key, value in (payload or {}).items():
+        canonical = _REPAIR_KEY_ALIASES.get(str(key), str(key))
+        if canonical not in _REPAIR_ALLOWED_KEYS or value is None:
+            continue
+        merged[canonical] = value
+    merged.pop("visualDocument", None)
+    return merged
 
 
 def _draft_to_payload(draft: ContractDraft) -> dict[str, Any]:

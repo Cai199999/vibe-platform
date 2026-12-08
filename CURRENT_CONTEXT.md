@@ -413,3 +413,22 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 全量 CI：Python **1136**、前端 **115 + build**、BFF **75**、Eval gate OK；平台自评 **99.0 A**（仅云部署未过）。规划器 **12/12**。
 - 六目标 v5：G1 89 / G2 88 / G3 92 / G4 92 / G5 95 / G6 94，综合 **90 → 92**（等权 91.7）。
 - 已提交 `6d5a242`（飞轮 v1.12/v1.13 全部改动）。剩余：云部署/真实 IdP/人工接受率、Collector 长期后端、长时接管与 HITL 时间线。详见 `docs/memory/2026-12-08_six_goals_review_v5.md`。
+
+## 2026-12-08 · 契约修复提速 + 局域网冻结修复
+- 契约修复改为局部补丁：只回传变化字段、省略 visualDocument、markdown 截断仅参考；缺失 implementation_path 按路由确定性补齐。真实 CRM 契约修复 **111.4s→28.3s**（输出 11,782→997 字符）。日志 `contract repair completed ... duration_ms`。
+- contentHash 增加纯 JS SHA-256 回退：HTTP 局域网下 `crypto.subtle` 不可用时仍能冻结进入业务审查。前端 **117** 项 + build、Architect **66** 项通过；python-ai 已重建。详见 `docs/memory/2026-12-08_contract_repair_and_insecure_crypto.md`。
+
+## 2026-12-08 · Agent Token 消耗看板
+- `GET /admin/metrics` 新增 `agentUsage[]`：Run 级按 agentId 聚合（含归档回灌），节点级按事件 node 聚合（本次进程）；Admin 新增「Agent Token 消耗」面板（输入/输出/合计/成本/占比）。
+- 修复 Fullstack 用量漏计：`fullstack.completed` 使用 `tokenUsage` camelCase，BFF 现兼容读取。BFF **77**、前端 **117 + build** 通过。详见 `docs/memory/2026-12-08_agent_token_usage.md`。
+
+## 2026-12-08 · 重启后确认契约修复
+- 现象：冻结视觉后点“确认契约”无反应；BFF/Python 对同一 Run 连续 404（AI Core 重建丢失活动 Run）。
+- 后端：`decide_contract` 在无活动 Run 且 CONFIRM 时从 Redis 快照恢复并落定契约（补发 `architect.contract.confirmed`、回写快照、写 HITL 台账）；REVISE/CANCEL 仍按过期处理。旧 Run `arc_gyzqzsgfrc` 已确认成功。
+- 前端：确认遇 404 收敛为 `FAILED/RUN_EXPIRED` 并提示重新发起，不再静默。
+- Architect 回归 **68**、前端 **117 + build** 通过。详见 `docs/memory/2026-12-08_contract_confirm_after_restart.md`。
+
+## 2026-12-08 · 默认 flash / 按需 v4
+- `.env`、compose 默认统一 `deepseek-flash`（fast/strong 均 flash）；新增 `MODEL_V4_NAME=deepseek-v4-pro`。
+- 新增运行期覆盖 `ai_core/adapters/model/override.py` + `/api/v1/internal/models/override`（GET/POST/DELETE，TTL 默认 2h）；`ModelRouter` 优先使用覆盖。
+- 用户输入含“使用 v4 / 用 v4 / v4-pro”自动切 v4，“换回 flash”清除；Architect 启动、澄清回答、契约意见均检测。重启自动回到 flash。测试 3 项通过。详见 `docs/memory/2026-12-08_model_flash_default_v4_on_demand.md`。

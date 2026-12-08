@@ -197,6 +197,76 @@ function AgentShareChart({ items }) {
   )
 }
 
+function AgentUsageTable({ items }) {
+  if (!items?.length) {
+    return (
+      <div className="admin-empty">
+        <strong>暂无 Token 消耗数据</strong>
+        <span>执行一次 Architect、全栈生成或画布修改后，这里会按 Agent 拆分。</span>
+      </div>
+    )
+  }
+  const maxTokens = Math.max(...items.map((item) => Number(item.totalTokens) || 0), 1)
+
+  return (
+    <div className="admin-table-wrap">
+      <table className="admin-table">
+        <thead>
+          <tr>
+            <th scope="col">Agent / 节点</th>
+            <th scope="col">范围</th>
+            <th scope="col" className="is-numeric">输入</th>
+            <th scope="col" className="is-numeric">输出</th>
+            <th scope="col" className="is-numeric">合计</th>
+            <th scope="col" className="is-numeric">成本</th>
+            <th scope="col">消耗占比</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => {
+            const percent = Math.max(
+              1.5,
+              ((Number(item.totalTokens) || 0) / maxTokens) * 100,
+            )
+            return (
+              <tr key={`${item.scope}:${item.agentId}`}>
+                <td>
+                  <div className="admin-table-agent">
+                    <strong>{item.displayName || item.agentId}</strong>
+                    <code>{item.agentId}</code>
+                  </div>
+                </td>
+                <td>
+                  <span className="admin-badge">
+                    {item.scope === 'node' ? '节点级' : 'Run 级'}
+                  </span>
+                </td>
+                <td className="is-numeric">{formatTokens(item.inputTokens)}</td>
+                <td className="is-numeric">{formatTokens(item.outputTokens)}</td>
+                <td className="is-numeric">{formatTokens(item.totalTokens)}</td>
+                <td className="is-numeric">
+                  {formatCost(item.cost, item.currency || 'CNY')}
+                </td>
+                <td>
+                  <div className="admin-agent-track">
+                    <div
+                      className="admin-agent-bar"
+                      style={{
+                        width: `${percent}%`,
+                        background: colorForAgent(item.agentId),
+                      }}
+                    />
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function RecentRunsTable({ runs }) {
   if (!runs?.length) {
     return (
@@ -1402,6 +1472,22 @@ export default function AdminPage() {
               <AgentShareChart items={data.agentDistribution} />
             </section>
 
+            <section className="admin-panel admin-table-panel" aria-labelledby="agent-usage-title">
+              <div className="admin-panel-head">
+                <div>
+                  <h2 id="agent-usage-title">Agent Token 消耗</h2>
+                  <p>
+                    Run 级含归档回灌；节点级来自本次进程收到的 Architect /
+                    全栈节点事件。
+                  </p>
+                </div>
+                <span className="admin-panel-meta">
+                  {NUMBER.format(data.agentUsage?.length || 0)} 个 Agent / 节点
+                </span>
+              </div>
+              <AgentUsageTable items={data.agentUsage} />
+            </section>
+
             <section className="admin-panel admin-table-panel" aria-labelledby="recent-runs-title">
               <div className="admin-panel-head">
                 <div>
@@ -1414,7 +1500,10 @@ export default function AdminPage() {
             </section>
 
             <footer className="admin-footnote">
-              <span>指标来自 BFF 进程内聚合，服务重启后归零；M3.2 将切换为 run 聚合表。</span>
+              <span>
+                Run 级指标已从归档回灌，服务重启不清零；节点级 Token
+                仅统计本次进程。
+              </span>
               {data.generatedAt && <span>生成于 {formatTime(data.generatedAt)}</span>}
             </footer>
           </>

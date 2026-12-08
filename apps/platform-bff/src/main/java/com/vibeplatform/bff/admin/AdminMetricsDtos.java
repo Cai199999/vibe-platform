@@ -25,7 +25,8 @@ public final class AdminMetricsDtos {
             Overview overview,
             List<AgentShare> agentDistribution,
             List<RecentRun> recentRuns,
-            UsageSummary usage
+            UsageSummary usage,
+            List<AgentUsage> agentUsage
     ) {
     }
 
@@ -70,6 +71,27 @@ public final class AdminMetricsDtos {
             String displayName,
             long runs,
             double percentage
+    ) {
+    }
+
+    /**
+     * 按 Agent / 节点拆分的 Token 消耗。
+     *
+     * <p>{@code scope=run} 来自 Run 级 Agent（含归档回灌，重启后仍可读）；
+     * {@code scope=node} 来自事件 payload 的 node / label，只覆盖当前进程
+     * 观测到的节点级 usage。</p>
+     */
+    public record AgentUsage(
+            String agentId,
+            String displayName,
+            String scope,
+            long inputTokens,
+            long outputTokens,
+            long totalTokens,
+            long calls,
+            double cost,
+            String currency,
+            long runs
     ) {
     }
 

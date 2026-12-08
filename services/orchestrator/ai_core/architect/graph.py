@@ -82,6 +82,7 @@ from ai_core.domain.architect import (
     ArchitectCitation,
     ArchitectClarification,
     ArchitectContract,
+    ArchitectImplementationPhase,
     ArchitectQuestion,
     normalize_quality_tier,
 )
@@ -167,6 +168,38 @@ def _with_v0_home_block(
         frontend_routes=draft.frontend_routes,
     )
     return replace(draft, components=components, visual_document=visual)
+
+
+def _derive_implementation_path(
+    draft: ContractDraft,
+) -> list[ArchitectImplementationPhase]:
+    """按前端路由确定性补齐实施阶段。
+
+    这是模型漏字段时的兜底，不改变业务语义；比让模型重写整份契约快得多。
+    """
+    routes = [item for item in draft.frontend_routes if isinstance(item, dict)]
+    phases: list[ArchitectImplementationPhase] = []
+    for index, route in enumerate(routes[:4], start=1):
+        name = str(route.get("name") or route.get("path") or f"页面{index}").strip()
+        phases.append(
+            ArchitectImplementationPhase(
+                phase=str(index),
+                title=f"实现{name}",
+                tasks=[
+                    f"渲染{name}的布局与数据区域",
+                    "接入数据与交互，并处理空态和错误态",
+                ],
+            )
+        )
+    if phases:
+        return phases
+    return [
+        ArchitectImplementationPhase(
+            phase="1",
+            title="实现页面骨架",
+            tasks=["渲染页面布局与数据区域", "接入数据与交互，并处理空态和错误态"],
+        )
+    ]
 
 
 class ArchitectRunCancelledError(Exception):
@@ -1078,6 +1111,23 @@ class ArchitectGraphRunner:
             output_phase=output_phase,
         )
         issues = list(validation.issues)
+        # implementation_path 只是实施指引，能按路由确定性推导；为此调用
+        # 一次强模型重写整份契约会白白增加几十秒。
+        if validation.draft is not None and any(
+            "缺少 implementation_path" in issue for issue in issues
+        ):
+            patched = validate_draft(
+                shape,
+                replace(
+                    validation.draft,
+                    implementation_path=_derive_implementation_path(validation.draft),
+                ),
+                project_mode=project_mode,
+                output_phase=output_phase,
+            )
+            if patched.draft is not None:
+                validation = patched
+                issues = list(patched.issues)
         # V0 首页缺数据区块是模型输出偏好问题，确定性补一个 summary 组件
         # 比继续让模型重试更稳定；其余问题仍走原修复 / 失败路径。
         if (
@@ -1634,7 +1684,13 @@ class ArchitectGraphRunner:
                 ui_history=list(context.ui_history)
                 + [{"role": "user", "content": feedback}],
             )
+        started = time.monotonic()
         draft = self._llm.revise_contract(context, previous, feedback)
+        logger.info(
+            "contract repair completed run=%s duration_ms=%.0f",
+            state.get("run_id"),
+            (time.monotonic() - started) * 1000,
+        )
         draft = replace(draft, skeleton_mode=False)
         self._check_cancelled()
         return {

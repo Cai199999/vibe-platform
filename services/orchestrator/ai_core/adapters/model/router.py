@@ -145,7 +145,11 @@ class ModelRouter:
 
         field = TASK_SETTING_FIELD.get(task)
         override = getattr(self._settings, field, "").strip() if field else ""
-        model = override or tier_model
+        # 用户显式要求“使用 v4”时，进程级覆盖优先于任务级配置。
+        from ai_core.adapters.model.override import get_override
+
+        runtime_override = get_override()
+        model = runtime_override or override or tier_model
 
         temperature = (
             self._settings.model_fast_temperature

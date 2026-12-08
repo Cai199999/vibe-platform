@@ -1347,9 +1347,20 @@ export function useArchitect({ token } = {}) {
           afterSeq: current.lastSeq,
         })
       } catch (cause) {
+        // AI Core 重启后活动 Run 只存在于旧进程；此时继续点确认只会
+        // 反复 404。明确收敛为 FAILED，让用户看到“重新发起”，而不是
+        // 按钮点了没反应。
+        const expired =
+          cause?.runExpired ||
+          cause?.code === 'ARCHITECT_RUN_NOT_FOUND' ||
+          cause?.httpStatus === 404
         patch(projectId, {
           decisionSubmitting: false,
-          error: `提交契约决策失败：${cause?.message || cause}`,
+          status: expired ? 'FAILED' : current.status,
+          errorCode: expired ? 'RUN_EXPIRED' : cause?.code || 'DECISION_FAILED',
+          error: expired
+            ? '该架构 Run 已过期（AI Core 重启或超过保留期），当前契约无法继续确认。请点击“重新发起”并重新描述需求。'
+            : `提交契约决策失败：${cause?.message || cause}`,
         })
       }
     },

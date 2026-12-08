@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   addVisualPage,
   createEmptyVisualDocument,
@@ -6,10 +6,12 @@ import {
   deleteVisualNodeFromDocument,
   duplicateVisualNodeInDocument,
   findVisualNode,
+  freezeVisualDocument,
   insertVisualNodeIntoDocument,
   insertVisualNodesIntoDocument,
   moveVisualNodeInDocument,
   removeVisualPage,
+  sha256HexFallback,
   switchVisualPage,
   updateVisualNodeInDocument,
   validateVisualDocument,
@@ -302,5 +304,29 @@ describe('业务审查前的 repeat 校验', () => {
     const report = validateVisualDocument(frozen)
     expect(report.ok).toBe(true)
     expect(report.warnings.join('\n')).toContain('job_descriptions')
+  })
+})
+
+describe('contentHash 与 Web Crypto 兼容性', () => {
+  it('纯 JS SHA-256 与标准向量一致', () => {
+    expect(sha256HexFallback('')).toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    )
+    expect(sha256HexFallback('abc')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    )
+    expect(sha256HexFallback('中文 contentHash')).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('Web Crypto 不可用时冻结仍能生成 contentHash', async () => {
+    const doc = emptyDoc()
+    vi.stubGlobal('crypto', {})
+    try {
+      const frozen = await freezeVisualDocument(doc)
+      expect(frozen.status).toBe('FROZEN')
+      expect(frozen.metadata.contentHash).toMatch(/^sha256:[0-9a-f]{64}$/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

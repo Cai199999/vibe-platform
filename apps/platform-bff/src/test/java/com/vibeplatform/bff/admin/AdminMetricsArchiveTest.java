@@ -111,6 +111,69 @@ class AdminMetricsArchiveTest {
                 "run_arch_ok",
                 data.recentRuns().get(0).runId(),
                 "最近 Run 应按时序展示");
+        assertEquals(2, data.agentUsage().size());
+        AdminMetricsDtos.AgentUsage ui = data.agentUsage().stream()
+                .filter(item -> item.agentId().equals(AdminMetricsService.UI_AGENT_ID))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("run", ui.scope());
+        assertEquals(120, ui.totalTokens());
+    }
+
+    @Test
+    void fullstackTokenUsageCamelCaseIsCounted() {
+        AdminMetricsService service = new AdminMetricsService(new RunSandboxRegistry());
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode payload = mapper.createObjectNode();
+        ObjectNode usage = payload.putObject("tokenUsage");
+        usage.put("inputTokens", 300);
+        usage.put("outputTokens", 120);
+        usage.put("calls", 4);
+        usage.put("cost", 0.03);
+        service.observeEvent(
+                "run_fullstack", "fullstack.completed", Instant.now(),
+                payload, AdminMetricsService.FULLSTACK_AGENT_ID);
+
+        AdminMetricsDtos.MetricsData data = service.snapshot();
+
+        assertEquals(420, data.usage().totalTokens());
+        AdminMetricsDtos.AgentUsage row = data.agentUsage().stream()
+                .filter(item -> item.agentId().equals(
+                        AdminMetricsService.FULLSTACK_AGENT_ID))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("run", row.scope());
+        assertEquals(420, row.totalTokens());
+        assertEquals(0.03, row.cost());
+    }
+
+    @Test
+    void nodeUsageIsAttributedSeparately() {
+        AdminMetricsService service = new AdminMetricsService(new RunSandboxRegistry());
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode payload = mapper.createObjectNode();
+        payload.put("node", "BackendCoder");
+        payload.put("label", "后端工程师");
+        ObjectNode usage = payload.putObject("usage");
+        usage.put("inputTokens", 200);
+        usage.put("outputTokens", 80);
+        usage.put("calls", 3);
+        usage.put("cost", 0.02);
+        service.observeEvent(
+                "run_node", "fullstack.node.finished", Instant.now(),
+                payload, AdminMetricsService.FULLSTACK_AGENT_ID);
+
+        AdminMetricsDtos.MetricsData data = service.snapshot();
+
+        AdminMetricsDtos.AgentUsage node = data.agentUsage().stream()
+                .filter(item -> "node".equals(item.scope()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("BackendCoder", node.agentId());
+        assertEquals("后端工程师", node.displayName());
+        assertEquals(280, node.totalTokens());
+        assertEquals(3, node.calls());
+        assertEquals(0.02, node.cost());
     }
 
     @Test

@@ -32,14 +32,17 @@ services:
       SERVICE_VERSION: 0.1.0
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
       # 链路追踪：FastAPI 入站 + httpx 出站 + 沙盒操作 span，OTLP/HTTP。
       OTEL_ENABLED: ${OTEL_ENABLED:-true}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
       OTEL_SAMPLING_RATIO: ${OTEL_SAMPLING_RATIO:-1.0}
       # Token 成本优化：能力分级 + 任务级覆盖 + 历史压缩 + 错误截断。
-      MODEL_FAST_NAME: ${MODEL_FAST_NAME:-deepseek-chat}
-      MODEL_STRONG_NAME: ${MODEL_STRONG_NAME:-deepseek-chat}
+      MODEL_FAST_NAME: ${MODEL_FAST_NAME:-deepseek-flash}
+      MODEL_STRONG_NAME: ${MODEL_STRONG_NAME:-deepseek-flash}
+      # 用户显式要求“使用 v4”时，运行期覆盖到该模型（默认仍为 flash）。
+      MODEL_V4_NAME: ${MODEL_V4_NAME:-deepseek-v4-pro}
+      MODEL_OVERRIDE_TTL_SECONDS: ${MODEL_OVERRIDE_TTL_SECONDS:-7200}
       MODEL_FAST_TEMPERATURE: ${MODEL_FAST_TEMPERATURE:-0.0}
       MODEL_STRONG_TEMPERATURE: ${MODEL_STRONG_TEMPERATURE:-0.2}
       CODER_MAX_OUTPUT_TOKENS: ${CODER_MAX_OUTPUT_TOKENS:-8192}

@@ -1370,6 +1370,117 @@ class ArchitectSubresourcePromptTest(unittest.TestCase):
         self.assertIn("补充 /users/{id}/profile", human)
 
 
+class _PartialRepairClient(ModelClient):
+    """模拟只返回变化字段的契约修复。"""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.calls: list[tuple[str, str, str]] = []
+
+    def generate(self, task: str, system: str, human: str) -> str:
+        raise ModelClientError("generate should not be used")
+
+    def generate_json(
+        self,
+        task: str,
+        system: str,
+        human: str,
+        *,
+        json_schema: dict | None = None,
+    ) -> str:
+        self.calls.append((task, system, human))
+        return json.dumps(self.payload, ensure_ascii=False)
+
+
+class ContractRepairPatchTest(unittest.TestCase):
+    """契约修复只回传变化字段，未改内容必须继承上一版。"""
+
+    def _llm(self, payload: dict[str, Any]):
+        settings = Settings(
+            deepseek_api_key="test-key",
+            architect_json_retry_limit=0,
+        )
+        client = _PartialRepairClient(payload)
+        return DeepSeekArchitectLLM(settings, client=client), client
+
+    def test_partial_payload_is_merged_with_previous(self) -> None:
+        context = ArchitectSubresourcePromptTest._context()
+        previous = MockArchitectLLM().draft_contract(context)
+        llm, client = self._llm(
+            {
+                "api_routes": [
+                    {
+                        "method": "GET",
+                        "path": "/api/v1/users",
+                        "description": "用户列表",
+                    }
+                ]
+            }
+        )
+
+        draft = llm.revise_contract(context, previous, "集合根缺失 /users")
+
+        self.assertEqual(
+            draft.contract_markdown.strip(), previous.contract_markdown.strip()
+        )
+        self.assertEqual(draft.tech_stack, previous.tech_stack)
+        self.assertEqual([route.path for route in draft.api_routes], ["/api/v1/users"])
+        task, system, human = client.calls[0]
+        self.assertEqual(task, "architect_contract")
+        self.assertIn("只输出需要修改的字段", system)
+        self.assertIn("只返回需要修改的字段", human)
+        self.assertNotIn('"visualDocument"', human)
+
+    def test_unknown_fields_and_visual_tree_are_dropped(self) -> None:
+        from ai_core.architect.llm import _merge_repair_payload
+
+        merged = _merge_repair_payload(
+            {"apiRoutes": [], "visualDocument": {"docId": "old"}},
+            {
+                "apiRoutes": [{"method": "GET", "path": "/api/v1/users"}],
+                "note": "临时说明",
+                "visualDocument": {"docId": "stale"},
+            },
+        )
+        self.assertNotIn("note", merged)
+        self.assertNotIn("visualDocument", merged)
+        self.assertEqual(merged["apiRoutes"][0]["path"], "/api/v1/users")
+
+    def test_missing_implementation_path_is_derived(self) -> None:
+        from ai_core.architect.graph import _derive_implementation_path
+
+        context = ArchitectSubresourcePromptTest._context()
+        previous = MockArchitectLLM().draft_contract(context)
+        phases = _derive_implementation_path(
+            replace(
+                previous,
+                implementation_path=[],
+                frontend_routes=previous.frontend_routes,
+            )
+        )
+        self.assertTrue(phases)
+        self.assertTrue(all(phase.tasks for phase in phases))
+
+    def test_snake_case_payload_is_normalized(self) -> None:
+        context = ArchitectSubresourcePromptTest._context()
+        previous = MockArchitectLLM().draft_contract(context)
+        llm, _ = self._llm(
+            {
+                "api_routes": [
+                    {
+                        "method": "POST",
+                        "path": "/api/v1/users",
+                        "description": "创建用户",
+                    }
+                ]
+            }
+        )
+
+        draft = llm.revise_contract(context, previous, "补齐 POST")
+
+        self.assertEqual([route.method for route in draft.api_routes], ["POST"])
+
+
 class ArchitectHelperTest(unittest.TestCase):
     """影子 LLM：只读问答，绝不触碰主架构状态机。"""
 

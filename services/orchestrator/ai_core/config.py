@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     # 留空表示回退到上一级，避免强制配置。
     model_fast_name: str = ""
     model_strong_name: str = ""
+    # 用户显式要求“使用 v4”时临时切换到的模型；默认不启用。
+    model_v4_name: str = "deepseek-v4-pro"
+    # 临时 v4 覆盖的有效期；到期自动回到默认 flash。
+    model_override_ttl_seconds: int = 7200
     model_fast_temperature: float = 0.0
     model_strong_temperature: float = 0.2
     # 确定性节点：Planner / Architect 负责需求理解与提问，温度必须足够低，

@@ -20,7 +20,11 @@ from ai_core.a2a import A2A_LOG, build_feedback
 from ai_core.run_guard import get_run_guard
 from ai_core.persistence.run_store import get_run_store
 from ai_core.ports.checkpoint import CheckpointerProvider
-from ai_core.agent.events import RunEventBuffer, get_event_buffer
+from ai_core.agent.events import (
+    RunEventBuffer,
+    get_event_buffer,
+    get_persisted_event_buffer,
+)
 from ai_core.architect.graph import (
     CONTRACT_REVISION_SOFT_LIMIT,
     ArchitectGraphRunner,
@@ -304,7 +308,23 @@ class ArchitectService:
     # --------------------------------------------------------
     # 启动
     # --------------------------------------------------------
+    def _apply_user_model_request(self, *texts: Any) -> None:
+        """用户输入里出现“使用 v4 / 换回 flash”时切换运行期模型覆盖。"""
+        from ai_core.adapters.model.override import apply_model_request
+
+        text = " ".join(str(item) for item in texts if item)
+        state = apply_model_request(text, source="architect_user")
+        if state is not None:
+            logger.info("model override changed by user text: %s", state)
+
     def start_stream(self, request: ArchitectRunRequest) -> ActiveArchitectRun:
+        self._apply_user_model_request(
+            " ".join(
+                str(item.get("content") or "")
+                for item in request.ui_history
+                if isinstance(item, dict)
+            )
+        )
         # BACKEND_BINDING 的唯一前端事实源就是冻结虚拟树；缺失时契约
         # 会缺 visualDocument / frontendRoutes / components，前端随后无法
         # 初始化画布。这里提前失败，避免产出“可确认但不可用”的契约。
@@ -622,6 +642,14 @@ class ArchitectService:
                 raise ArchitectAnswersRequiredError("至少回答一个问题或提供补充说明")
 
             comment = (request.comment or "").strip()
+            self._apply_user_model_request(
+                comment,
+                " ".join(
+                    str(item.get("value") or "") + " " + str(item.get("comment") or "")
+                    for item in answers
+                    if isinstance(item, dict)
+                ),
+            )
             if request.adopt_suggestions and not comment:
                 comment = "用户选择一键采用平台建议并跳过剩余提问"
 
@@ -722,6 +750,13 @@ class ArchitectService:
         contract_id: str | None,
         request: ArchitectDecisionRequest,
     ) -> ArchitectDecisionResponse:
+        self._apply_user_model_request(request.comment)
+        active = get_active_architect_run(run_id)
+        if active is None and request.decision == "CONFIRM":
+            # AI Core 重启后活动 Run 消失，但已生成的契约仍在 Redis 快照里。
+            # 契约确认不依赖图继续推进，可以直接从快照落定，避免用户
+            # 反复点击“确认”只得到 404。
+            return self._confirm_from_snapshot(run_id, contract_id, request)
         active = _require_run(run_id)
         expected_id = contract_id or request.contract_id
         decision = request.decision
@@ -929,6 +964,107 @@ class ArchitectService:
             daemon=True,
         ).start()
         return _decision_response(active, contract, now)
+
+    def _confirm_from_snapshot(
+        self,
+        run_id: str,
+        contract_id: str | None,
+        request: ArchitectDecisionRequest,
+    ) -> ArchitectDecisionResponse:
+        """进程重启后仍允许确认已生成的契约。
+
+        只处理 CONFIRM：REVISE / CANCEL 需要恢复 LangGraph checkpoint，
+        重启后无法保证一致，仍按“Run 已过期”处理。确认结果写回快照并
+        发出 ``architect.contract.confirmed``，前端 SSE 回放即可收敛。
+        """
+        now = datetime.now(timezone.utc)
+        stored = get_run_store().load_snapshot("architect", run_id)
+        if stored is None:
+            raise ArchitectRunNotFoundError(f"Architect Run 不存在或已过期: {run_id}")
+        snapshot = ArchitectSnapshotResponse.model_validate(stored)
+        contract = snapshot.contract
+        expected_id = contract_id or request.contract_id
+        if contract is None:
+            raise ArchitectContractNotFoundError("当前没有待确认的实施契约")
+        if contract.contract_id != expected_id:
+            raise ArchitectContractNotFoundError(f"实施契约不存在: {expected_id}")
+        if contract.status == "CONFIRMED":
+            return ArchitectDecisionResponse(
+                contract=ArchitectContractStatus(
+                    contract_id=contract.contract_id,
+                    status="CONFIRMED",
+                    decided_at=contract.decided_at or now,
+                ),
+                architect_run=ArchitectRunStatus(
+                    run_id=run_id,
+                    status="CONFIRMED",
+                ),
+            )
+        if request.agent_policy is not None:
+            contract.agent_policy = request.agent_policy
+        if request.quality_tier:
+            contract.quality_tier = request.quality_tier
+        contract.status = "CONFIRMED"
+        contract.decided_at = now
+        payload = contract.model_dump(mode="json", by_alias=True)
+
+        buffer = get_persisted_event_buffer(
+            run_id,
+            terminal_type="architect.failed",
+        )
+        if buffer is not None:
+            buffer.emit(
+                "architect.contract.confirmed",
+                {
+                    "contractId": contract.contract_id,
+                    "contract": payload,
+                    "comment": "",
+                    "recovered": True,
+                },
+                dedupe_key=(
+                    f"architect.contract.confirmed:{contract.contract_id}:recovered"
+                ),
+            )
+        snapshot.status = "CONFIRMED"
+        snapshot.contract = contract
+        snapshot.error = None
+        snapshot.error_code = None
+        get_run_store().save_snapshot(
+            "architect",
+            run_id,
+            snapshot.model_dump(mode="json", by_alias=True),
+        )
+        record_human_decision(
+            tenant_id=getattr(snapshot, "tenant_id", None),
+            project_id=snapshot.project_id,
+            run_id=run_id,
+            subject=f"architect_contract:{contract.contract_id}",
+            outcome="CONFIRM",
+            reason=(request.comment or "").strip(),
+            evidence=[
+                f"qualityTier={contract.quality_tier}",
+                "recovered_from_snapshot",
+            ],
+            metadata={
+                "source": "architect",
+                "contractId": contract.contract_id,
+                "qualityTier": contract.quality_tier,
+                "recovered": True,
+            },
+        )
+        logger.info(
+            "architect contract confirmed from snapshot run_id=%s contract_id=%s",
+            run_id,
+            contract.contract_id,
+        )
+        return ArchitectDecisionResponse(
+            contract=ArchitectContractStatus(
+                contract_id=contract.contract_id,
+                status="CONFIRMED",
+                decided_at=now,
+            ),
+            architect_run=ArchitectRunStatus(run_id=run_id, status="CONFIRMED"),
+        )
 
     # --------------------------------------------------------
     # 契约命名冲突决策
