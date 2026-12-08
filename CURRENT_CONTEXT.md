@@ -408,3 +408,8 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 动态拆解：`planning/dynamic.py` 模型出步骤 + `validate_generic_plan` 校验；非法输出重试一次后回退模板并标注 `template_fallback`；真实 DeepSeek 订单拆分 **7 步依赖链**。
 - 画像/摘要变更：`write_user_profile` / `write_global_summary` 写 `DECISION_MEMORY_DOCUMENT`（前后 hash/长度，不存正文）；真实 3 条记录 `verify=true`。
 - 迭代 `iter_71530da13be0` **PROMOTED**；定向 40 + 8 项通过。详见 `docs/memory/2026-12-08_flywheel_v1_13.md`。
+
+## 2026-12-08 · 全量验证与六目标复评 v5
+- 全量 CI：Python **1136**、前端 **115 + build**、BFF **75**、Eval gate OK；平台自评 **99.0 A**（仅云部署未过）。规划器 **12/12**。
+- 六目标 v5：G1 89 / G2 88 / G3 92 / G4 92 / G5 95 / G6 94，综合 **90 → 92**（等权 91.7）。
+- 已提交 `6d5a242`（飞轮 v1.12/v1.13 全部改动）。剩余：云部署/真实 IdP/人工接受率、Collector 长期后端、长时接管与 HITL 时间线。详见 `docs/memory/2026-12-08_six_goals_review_v5.md`。
