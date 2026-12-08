@@ -1,13 +1,16 @@
 package com.vibeplatform.bff.admin;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.vibeplatform.bff.archive.ArchiveDtos.ArchivedRun;
 import com.vibeplatform.bff.archive.RunArchiveService;
 import com.vibeplatform.bff.run.RunSandboxRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,14 +32,12 @@ import com.vibeplatform.bff.admin.AdminMetricsDtos.Overview;
 import com.vibeplatform.bff.admin.AdminMetricsDtos.RecentRun;
 
 /**
- * 管理中台指标聚合（M3.1 进程内实现）。
+ * 管理中台指标聚合（进程内 + 归档回灌）。
  *
- * <p>BFF 目前不落库 Run，因此这里维护一个最近 Run 的轻量内存表：
- * 由 SSE 透传层与 Supervisor 派发层写入，Admin 看板读取快照。容量固定，
- * 超出后优先淘汰已结束的旧记录，避免长跑实例内存无限增长。</p>
- *
- * <p>M3.2 接入 {@code run} / {@code run_event} 落库后，本服务可以替换为
- * 读聚合表，但 {@link AdminMetricsDtos} 的对外契约保持不变。</p>
+ * <p>实时数据仍由 SSE 透传层与 Supervisor 派发层写入内存表：容量固定，
+ * 超出后优先淘汰已结束的旧记录，避免长跑实例内存无限增长。进程启动后
+ * 首次读取快照时会从 Run 归档回灌历史记录，因此重启不会把看板清零；
+ * 同一 Run 同时存在实时事件与归档时，以实时数据为准。</p>
  */
 @Service
 public class AdminMetricsService {
@@ -75,6 +76,9 @@ public class AdminMetricsService {
     private Instant lastEventAt;
 
     private boolean demo;
+
+    /** 归档回灌只尝试一次，避免每个快照都查询数据库。 */
+    private boolean archiveRestored;
 
     public AdminMetricsService(RunSandboxRegistry sandboxRegistry) {
         this(sandboxRegistry, null);
@@ -249,11 +253,73 @@ public class AdminMetricsService {
     }
 
     /**
+     * 从 Run 归档回灌历史指标。
+     *
+     * <p>重启后内存表为空，但归档里仍有终态 Run；回灌保证看板的
+     * 成功率、耗时、token 与成本不会因进程重启而清零。内存中已存在的
+     * Run 不覆盖，避免用归档的旧快照覆盖正在进行的实时事件。</p>
+     */
+    private void restoreArchiveIfNeeded() {
+        if (archiveRestored || archiveService == null) {
+            return;
+        }
+        archiveRestored = true;
+        try {
+            List<ArchivedRun> archived = archiveService.listRuns(MAX_RUNS);
+            if (archived == null || archived.isEmpty()) {
+                return;
+            }
+            List<ArchivedRun> ordered = new ArrayList<>(archived);
+            // 仓储按结束时间倒序返回；正序插入可让淘汰顺序仍为“最旧优先”。
+            Collections.reverse(ordered);
+            int restored = 0;
+            for (ArchivedRun item : ordered) {
+                if (item == null || isBlank(item.runId())
+                        || runs.containsKey(item.runId())) {
+                    continue;
+                }
+                MutableRun run = new MutableRun(
+                        item.runId(),
+                        item.agentId(),
+                        isBlank(item.agentName())
+                                ? agentName(item.agentId())
+                                : item.agentName(),
+                        parseInstant(item.startedAt())
+                );
+                run.status = isBlank(item.status()) ? "RUNNING" : item.status();
+                run.sandboxId = item.sandboxId();
+                run.finishedAt = parseInstant(item.finishedAt());
+                run.durationMs = item.durationMs();
+                run.inputTokens = Math.max(0, item.inputTokens());
+                run.outputTokens = Math.max(0, item.outputTokens());
+                run.cachedInputTokens = Math.max(0, item.cachedInputTokens());
+                run.calls = Math.max(0, item.calls());
+                run.cost = Math.max(0.0, item.cost());
+                if (!isBlank(item.currency())) {
+                    run.currency = item.currency();
+                }
+                run.eventCount = Math.max(0, item.eventCount());
+                run.terminal = isTerminal(run.status);
+                runs.put(run.runId, run);
+                restored++;
+            }
+            evictIfNeeded();
+            if (restored > 0) {
+                log.info("admin metrics restored {} runs from archive", restored);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("从归档回灌看板指标失败: {}", ex.getMessage());
+        }
+    }
+
+    /**
      * 预置一套演示数据，仅在显式开启 {@code ADMIN_METRICS_DEMO_SEED=true}
      * 且内存中还没有真实 Run 时生效。响应中的 {@code demo=true} 会明确
      * 告知前端“这不是生产指标”，避免把样例数据误读为线上数据。
      */
     public synchronized boolean seedDemoData() {
+        // 归档里已有真实历史时，演示数据会污染看板，先回灌再判断。
+        restoreArchiveIfNeeded();
         if (!runs.isEmpty()) {
             log.info("skip admin demo seed: {} real runs already recorded", runs.size());
             return false;
@@ -372,6 +438,7 @@ public class AdminMetricsService {
     // --------------------------------------------------------
 
     public synchronized MetricsData snapshot() {
+        restoreArchiveIfNeeded();
         Instant now = Instant.now();
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = now.atZone(zone).toLocalDate();
@@ -636,6 +703,17 @@ public class AdminMetricsService {
 
     private static double roundCost(double value) {
         return Math.round(value * 1_000_000d) / 1_000_000d;
+    }
+
+    private static Instant parseInstant(String value) {
+        if (isBlank(value)) {
+            return null;
+        }
+        try {
+            return Instant.parse(value);
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
     }
 
     private static Instant later(Instant current, Instant candidate) {

@@ -30,7 +30,10 @@ from pathlib import Path
 from typing import Any
 
 from ai_core.config import Settings, get_settings
-from ai_core.decisions import DECISION_MEMORY_PREFERENCE
+from ai_core.decisions import (
+    DECISION_MEMORY_DOCUMENT,
+    DECISION_MEMORY_PREFERENCE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,15 @@ def _safe_segment(value: str | None, fallback: str) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+_MEMORY_PREAMBLE_RE = re.compile(r"\A#[^\n]*\n+\s*> 更新于[^\n]*\n+")
+
+
+def _memory_body(text: Any) -> str:
+    """去掉记忆文件的标题 / 更新时间前缀，只比较正文语义。"""
+    raw = str(text or "")
+    return _MEMORY_PREAMBLE_RE.sub("", raw, count=1).strip()
 
 
 # 记忆衰减：偏好证据按半衰期降权，长期未再出现的证据自动失效。
@@ -232,10 +244,12 @@ class ProjectMemory:
         text = str(summary or "").strip()
         if not text:
             return
+        previous = self.read_global_summary()
         self._atomic_write(
             self.global_summary_path,
             f"# 项目全局摘要\n\n> 更新于 {_now()}\n\n{text}\n",
         )
+        self._record_memory_document("project_summary", previous, text)
 
     def read_global_summary(self) -> str:
         return self._read_text(self.global_summary_path)
@@ -244,10 +258,12 @@ class ProjectMemory:
         text = str(profile or "").strip()
         if not text:
             return
+        previous = self.read_user_profile()
         self._atomic_write(
             self.user_profile_path,
             f"# 用户画像\n\n> 更新于 {_now()}\n\n{text}\n",
         )
+        self._record_memory_document("user_profile", previous, text)
 
     def read_user_profile(self) -> str:
         return self._read_text(self.user_profile_path)
@@ -590,6 +606,54 @@ class ProjectMemory:
                     )
             except Exception:  # noqa: BLE001 - 台账故障不能阻断 Run
                 logger.warning("写入统一决策台账失败 key=%s type=%s", key, record_type)
+
+    def _record_memory_document(
+        self,
+        document: str,
+        previous: str,
+        current: str,
+    ) -> None:
+        """把用户画像 / 项目摘要的变更写入统一决策台账。
+
+        台账只保存变更前后的内容摘要、长度与项目标识，不复制正文，
+        避免把用户画像里的个人信息扩散到审计链路。内容未变化时不记，
+        防止重复刷新产生噪音。比较时忽略文件头的标题与更新时间。
+        """
+        before = _memory_body(previous)
+        after = _memory_body(current)
+        before_digest = hashlib.sha256(before.encode("utf-8")).hexdigest()[:16]
+        after_digest = hashlib.sha256(after.encode("utf-8")).hexdigest()[:16]
+        if before_digest == after_digest:
+            return
+        ledger = self._decision_ledger_or_none()
+        if ledger is None:
+            return
+        path = (
+            self.user_profile_path
+            if document == "user_profile"
+            else self.global_summary_path
+        )
+        try:
+            ledger.record(
+                tenant_id=self.tenant_id,
+                kind=DECISION_MEMORY_DOCUMENT,
+                subject=f"{document}:{self.project_id}",
+                outcome="UPDATE",
+                actor="memory",
+                reason="content_changed" if before else "initial_write",
+                evidence=[str(path)],
+                metadata={
+                    "projectId": self.project_id,
+                    "document": document,
+                    "beforeHash": before_digest,
+                    "afterHash": after_digest,
+                    "beforeChars": len(before),
+                    "afterChars": len(after),
+                    "source": "context_memory",
+                },
+            )
+        except Exception:  # noqa: BLE001 - 台账故障不能阻断记忆写入
+            logger.warning("写入记忆文档决策台账失败 document=%s", document)
 
     def _decision_ledger_or_none(self) -> Any | None:
         if self._decision_ledger is not None:

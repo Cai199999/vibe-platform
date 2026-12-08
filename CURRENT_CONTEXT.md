@@ -397,3 +397,14 @@ P0：多调用点运行时消歧、rename/add 全量同步、身份模型正式�
 - 最终 CI PASS：Python **1126**、前端 **115 + build**、BFF **73**、Eval gate OK；平台自评 **99.0 A**（仅云部署未过）。
 - 六目标最终：G1 89 / G2 85 / G3 89 / G4 90 / G5 95 / G6 94，综合 **90**；完整 9 任务真实 9/9，AI Agent 约 **90**（7/7 金标，P50 1217ms/P95 2063ms，1595 tokens）。
 - 今日闭环：飞轮 v1.8–v1.11、生成器硬化（过滤/关联/422/契约列名/UI 文案/lowStock）、生成工程自动测试、AI Agent（流式/持久化/工具/RAG）、端到端 OTel + Admin 运行态面板。完整索引与边界见 `docs/memory/2026-12-07_day_summary.md`。
+
+## 2026-12-08 · 飞轮 v1.12（归档回灌指标 / 企业长文档 RAG）
+- Admin 看板重启回灌：`AdminMetricsService` 首次快照从 `vibe_run_archive` 回灌终态 Run（实时事件优先），BFF 重启后 `/admin/metrics` 实测 `totalRuns=91 / successRate=0.989`，不再清零；BFF **75** 项通过。
+- 企业长文档语料：`knowledge/enterprise_docs` 扩到 5 篇（安全 / 数据治理 / IT 服务 / 财务采购 / 人事，约 48KB）；固定评测集 `config/rag_eval/enterprise_queries.json` 20 条；BM25 **Recall@5 1.0 / MRR 0.975**，基线 `reports/rag/enterprise-baseline.json`；`EnterpriseCorpusRAGTest` 守住 ≥0.9 / ≥0.85。
+- 迭代 `iter_7aea1511776d` **PROMOTED**（3 任务）；G1 差距以 12-07 完整 9/9 真实回归入账。详见 `docs/memory/2026-12-08_flywheel_v1_12.md`。
+
+## 2026-12-08 · 飞轮 v1.13（计划持久化 / 动态拆解 / 记忆台账）
+- 普通计划持久化：`ai_core/planning/store.py` + `POST/GET /internal/planning/generic`、`POST /generic/{id}/status`；按租户 `data/plans` 原子写，真实跨进程读回 `RUNNING rev2`。
+- 动态拆解：`planning/dynamic.py` 模型出步骤 + `validate_generic_plan` 校验；非法输出重试一次后回退模板并标注 `template_fallback`；真实 DeepSeek 订单拆分 **7 步依赖链**。
+- 画像/摘要变更：`write_user_profile` / `write_global_summary` 写 `DECISION_MEMORY_DOCUMENT`（前后 hash/长度，不存正文）；真实 3 条记录 `verify=true`。
+- 迭代 `iter_71530da13be0` **PROMOTED**；定向 40 + 8 项通过。详见 `docs/memory/2026-12-08_flywheel_v1_13.md`。

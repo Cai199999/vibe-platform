@@ -327,6 +327,47 @@ class MemoryDecayTest(unittest.TestCase):
             self.assertEqual(pruned["metadata"]["value"], "sharp")
             self.assertTrue(unified.verify("tenant")["valid"])
 
+    def test_profile_and_summary_changes_are_traceable(self) -> None:
+        from ai_core.decisions import DECISION_MEMORY_DOCUMENT, DecisionLedger
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unified = DecisionLedger(Path(tmp) / "decisions")
+            memory = self._memory(tmp, ledger=unified)
+
+            memory.write_user_profile("偏好 React + Tailwind")
+            memory.write_user_profile("偏好 React + Tailwind")  # 内容未变，不记
+            memory.write_user_profile("偏好 Vue + Tailwind")
+            memory.write_global_summary("第一版项目摘要")
+            memory.write_global_summary("第二版项目摘要")
+
+            items = unified.list("tenant", limit=20, kind=DECISION_MEMORY_DOCUMENT)
+            profiles = [
+                item for item in items if item["subject"].startswith("user_profile")
+            ]
+            summaries = [
+                item for item in items if item["subject"].startswith("project_summary")
+            ]
+            self.assertEqual(len(profiles), 2, "重复写入相同画像不应产生台账")
+            self.assertEqual(len(summaries), 2)
+
+            initial = next(
+                item for item in profiles if item["metadata"]["beforeChars"] == 0
+            )
+            changed = next(
+                item for item in profiles if item["metadata"]["beforeChars"] > 0
+            )
+            self.assertEqual(initial["reason"], "initial_write")
+            self.assertEqual(changed["reason"], "content_changed")
+            self.assertEqual(
+                changed["metadata"]["beforeHash"],
+                initial["metadata"]["afterHash"],
+            )
+            self.assertEqual(changed["metadata"]["projectId"], "project")
+            self.assertGreater(changed["metadata"]["afterChars"], 0)
+            # 正文不应进入审计台账，只保留摘要与长度。
+            self.assertNotIn("Vue", json.dumps(changed, ensure_ascii=False))
+            self.assertTrue(unified.verify("tenant")["valid"])
+
 
 if __name__ == "__main__":
     unittest.main()

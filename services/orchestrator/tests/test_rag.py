@@ -64,5 +64,27 @@ class MarkdownRAGTest(unittest.TestCase):
             get_rag_provider("pgvector")
 
 
+class EnterpriseCorpusRAGTest(unittest.TestCase):
+    """企业长文档语料的固定召回评测（不依赖 Chroma / 外部服务）。"""
+
+    def setUp(self) -> None:
+        orchestrator = Path(__file__).resolve().parents[1]
+        self.provider = MarkdownRAGProvider(
+            orchestrator / "knowledge" / "enterprise_docs"
+        )
+        self.query_path = (
+            orchestrator / "config" / "rag_eval" / "enterprise_queries.json"
+        )
+
+    def test_enterprise_corpus_recall_meets_threshold(self) -> None:
+        from ai_core.evaluation.rag_recall import evaluate_rag, load_query_set
+
+        query_set = load_query_set(self.query_path)
+        self.assertGreaterEqual(len(query_set["queries"]), 20)
+        report = evaluate_rag(self.provider, query_set, top_k=5)
+        self.assertGreaterEqual(report["metrics"]["recallAtK"], 0.9)
+        self.assertGreaterEqual(report["metrics"]["mrr"], 0.85)
+
+
 if __name__ == "__main__":
     unittest.main()

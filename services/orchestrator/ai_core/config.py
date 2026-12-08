@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # 应用层评测飞轮：反馈 / 数据集 / 候选台账落盘目录（容器内 data/ 已挂载）。
     flywheel_enabled: bool = True
     flywheel_data_dir: str = "data/flywheel"
+    # 通用任务计划持久化：按租户保存，支持重启后回读与状态恢复。
+    generic_plan_dir: str = "data/plans"
     # 统一决策审计台账：按租户追加 JSONL + 哈希链。
     decision_ledger_dir: str = "data/decisions"
     # A2A 允许矩阵运行时门禁：越权边直接拒绝并写审计台账。

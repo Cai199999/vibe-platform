@@ -1,0 +1,107 @@
+{
+  "version": "rag-eval-enterprise-v1",
+  "topK": 5,
+  "description": "企业长文档语料召回评测集：覆盖安全、数据治理、IT 服务、财务采购与人事流程，expected.docId + section 必须命中 Top-K。",
+  "queries": [
+    {
+      "id": "ent_001",
+      "query": "JWT 访问令牌有效期多长，刷新令牌能用几天",
+      "expected": {"docId": "01_security_and_jwt", "section": "三、JWT 令牌规范"}
+    },
+    {
+      "id": "ent_002",
+      "query": "生产密钥怎么托管，可以写在配置文件里吗",
+      "expected": {"docId": "01_security_and_jwt", "section": "四、密钥与配置管理"}
+    },
+    {
+      "id": "ent_003",
+      "query": "接口参数如何防止 SQL 注入和 XSS",
+      "expected": {"docId": "01_security_and_jwt", "section": "五、输入校验与注入防护"}
+    },
+    {
+      "id": "ent_004",
+      "query": "系统上线前的安全检查清单包含哪些内容",
+      "expected": {"docId": "01_security_and_jwt", "section": "七、上线检查清单"}
+    },
+    {
+      "id": "ent_005",
+      "query": "客户数据分为几个等级，身份证号属于哪一级",
+      "expected": {"docId": "02_data_governance_and_privacy", "section": "二、数据分类分级"}
+    },
+    {
+      "id": "ent_006",
+      "query": "个人信息出境需要满足什么条件",
+      "expected": {"docId": "02_data_governance_and_privacy", "section": "四、数据跨境传输"}
+    },
+    {
+      "id": "ent_007",
+      "query": "访问日志和业务数据分别要保留多久",
+      "expected": {"docId": "02_data_governance_and_privacy", "section": "五、数据留存与删除"}
+    },
+    {
+      "id": "ent_008",
+      "query": "测试环境使用生产数据时怎么做脱敏",
+      "expected": {"docId": "02_data_governance_and_privacy", "section": "七、数据脱敏与测试数据"}
+    },
+    {
+      "id": "ent_009",
+      "query": "P1 故障的响应时限和应急群要求",
+      "expected": {"docId": "03_it_service_and_change_management", "section": "二、事件分级与响应时限"}
+    },
+    {
+      "id": "ent_010",
+      "query": "哪些高风险变更必须经过 CAB 评审",
+      "expected": {"docId": "03_it_service_and_change_management", "section": "三、变更类型与审批"}
+    },
+    {
+      "id": "ent_011",
+      "query": "月结和节假日发布冻结期是什么时候",
+      "expected": {"docId": "03_it_service_and_change_management", "section": "四、发布窗口与冻结期"}
+    },
+    {
+      "id": "ent_012",
+      "query": "生产变更的回滚方案有什么要求",
+      "expected": {"docId": "03_it_service_and_change_management", "section": "五、回滚与应急预案"}
+    },
+    {
+      "id": "ent_013",
+      "query": "出差住宿标准一晚最多报销多少",
+      "expected": {"docId": "04_finance_expense_and_procurement", "section": "三、差旅标准"}
+    },
+    {
+      "id": "ent_014",
+      "query": "采购多少钱需要三家比价，多少要招标",
+      "expected": {"docId": "04_finance_expense_and_procurement", "section": "四、采购申请与比价"}
+    },
+    {
+      "id": "ent_015",
+      "query": "新供应商准入需要提交哪些资质材料",
+      "expected": {"docId": "04_finance_expense_and_procurement", "section": "六、供应商准入与评估"}
+    },
+    {
+      "id": "ent_016",
+      "query": "报销发票抬头和纳税人识别号怎么填",
+      "expected": {"docId": "04_finance_expense_and_procurement", "section": "七、发票与税务合规"}
+    },
+    {
+      "id": "ent_017",
+      "query": "背景调查可以调查哪些内容，需要候选人授权吗",
+      "expected": {"docId": "05_hr_onboarding_and_offboarding", "section": "二、入职材料与背景调查"}
+    },
+    {
+      "id": "ent_018",
+      "query": "新员工账号和权限什么时候开通、谁来审批",
+      "expected": {"docId": "05_hr_onboarding_and_offboarding", "section": "三、账号与权限开通"}
+    },
+    {
+      "id": "ent_019",
+      "query": "试用期多长，考核分几次，不合格怎么处理",
+      "expected": {"docId": "05_hr_onboarding_and_offboarding", "section": "四、试用期考核"}
+    },
+    {
+      "id": "ent_020",
+      "query": "离职后账号和生产权限必须在多久内回收",
+      "expected": {"docId": "05_hr_onboarding_and_offboarding", "section": "七、离职权限回收时限"}
+    }
+  ]
+}

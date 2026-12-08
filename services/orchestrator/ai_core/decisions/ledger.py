@@ -32,6 +32,7 @@ DECISION_REGRESSION_BLOCK = "regression_block"
 DECISION_HUMAN_APPROVAL = "human_approval"
 DECISION_SECURITY_GATE = "security_gate"
 DECISION_MEMORY_PREFERENCE = "memory_preference"
+DECISION_MEMORY_DOCUMENT = "memory_document"
 
 _TENANT_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
